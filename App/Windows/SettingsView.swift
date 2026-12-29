@@ -1,0 +1,212 @@
+import AppKit
+import ClipboardCore
+import ServiceManagement
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct SettingsView: View {
+    var body: some View {
+        TabView {
+            GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }
+            PrivacySettings().tabItem { Label("Privacy", systemImage: "hand.raised") }
+            ShortcutSettings().tabItem { Label("Shortcuts", systemImage: "keyboard") }
+            AISettings().tabItem { Label("AI Access", systemImage: "cable.connector") }
+        }
+        .formStyle(.grouped).padding(.top, 8)
+    }
+}
+
+private struct GeneralSettings: View {
+    @Environment(AppModel.self) private var model
+    @State private var opensAtLogin = SMAppService.mainApp.status == .enabled
+
+    var body: some View {
+        @Bindable var preferences = model.preferences
+        Form {
+            Section("History") {
+                Picker("Keep history for", selection: Binding(get: { preferences.retention }, set: setRetention)) {
+                    ForEach([Retention.day, .week, .month, .year, .forever], id: \.self) { Text($0.label) }
+                }
+                Button("Erase History…", role: .destructive) {
+                    guard model.ask("Erase all history?", "Clips on boards stay. This can't be undone.", ["Erase", "Cancel"], destructive: true) == 0 else { return }
+                    try? model.store.eraseHistory()
+                    model.reload()
+                }
+            }
+            Section("Pasting") {
+                Toggle("Paste straight into the active app", isOn: $preferences.pastesToActiveApp)
+                if preferences.pastesToActiveApp, !DirectPaste.isAllowed {
+                    Button("Allow direct paste…") { model.windows?.openWelcome() }
+                }
+                Toggle("Always paste as plain text", isOn: $preferences.alwaysPlainText)
+            }
+            Section("App") {
+                Toggle("Open at login", isOn: Binding(get: { opensAtLogin }, set: setLogin))
+                Toggle("Show in menu bar", isOn: $preferences.showsMenuBarIcon)
+                if !preferences.showsMenuBarIcon {
+                    Text("Open the app again from Finder or press \(preferences.openShelf.label) to get back.").font(.callout).foregroundStyle(.secondary)
+                }
+                Toggle("Show the Suggested list", isOn: $preferences.showsSuggestions)
+            }
+        }
+    }
+
+    private func setRetention(_ retention: Retention) {
+        let count = (try? model.store.countExpiring(retention)) ?? 0
+        if count > 0 {
+            let title = count == 1 ? "Delete 1 older clip?" : "Delete \(count) older clips?"
+            guard model.ask(title, "They are older than \(retention.label). Clips on boards stay. This can't be undone.", ["Delete", "Cancel"], destructive: true) == 0 else { return }
+        }
+        model.preferences.retention = retention
+        model.applyRetention()
+        model.reload()
+    }
+
+    private func setLogin(_ isOn: Bool) {
+        do {
+            if isOn { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+        } catch { NSAlert(error: error).runModal() }
+        opensAtLogin = SMAppService.mainApp.status == .enabled
+    }
+}
+
+private struct PrivacySettings: View {
+    @Environment(AppModel.self) private var model
+    @State private var selection: String?
+
+    var body: some View {
+        @Bindable var preferences = model.preferences
+        Form {
+            Section {
+                Toggle("Skip confidential content", isOn: $preferences.ignoresConfidential)
+                Toggle("Skip temporary content", isOn: $preferences.ignoresTransient)
+            } footer: { Text("These rely on the app you copy from marking its content, as most password managers do.") }
+            Section {
+                Toggle("Load previews for copied links", isOn: $preferences.fetchesLinkPreviews)
+            } footer: { Text("Contacts the website once per link. Links that look like sign-in or one-time links are never loaded.") }
+            Section { Toggle("Visible in screen sharing and recordings", isOn: $preferences.showsInScreenSharing) }
+            Section {
+                List(preferences.ignoredApps, selection: $selection) { app in
+                    HStack {
+                        if let icon = AppIcons.icon(for: app.id) { Image(nsImage: icon).resizable().frame(width: 18, height: 18) }
+                        Text(app.name)
+                    }
+                }
+                .frame(minHeight: 90)
+                HStack {
+                    Button("Add App…", action: addApp)
+                    Button("Remove") { preferences.ignoredApps.removeAll { $0.id == selection } }.disabled(selection == nil)
+                }
+            } header: { Text("Never save copies from") }
+        }
+    }
+
+    private func addApp() {
+        let panel = NSOpenPanel()
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.allowedContentTypes = [.application]
+        panel.allowsMultipleSelection = true
+        guard panel.runModal() == .OK else { return }
+        for url in panel.urls {
+            guard let id = Bundle(url: url)?.bundleIdentifier, !model.preferences.ignoredApps.contains(where: { $0.id == id }) else { continue }
+            model.preferences.ignoredApps.append(IgnoredApp(id: id, name: FileManager.default.displayName(atPath: url.path)))
+        }
+    }
+}
+
+private struct ShortcutSettings: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var preferences = model.preferences
+        Form {
+            Section {
+                ShortcutRow(title: "Open Clipboard Plus", shortcut: $preferences.openShelf)
+                ShortcutRow(title: "Start or close the queue", shortcut: $preferences.openQueue)
+                if let taken = model.windows?.unavailableShortcuts, !taken.isEmpty {
+                    Text("Another app already uses \(taken.joined(separator: " and ")).").foregroundStyle(Theme.accent)
+                }
+            } header: { Text("In any app") }
+            Section("In the shelf") {
+                ShortcutRow(title: "Next list", shortcut: $preferences.nextList)
+                ShortcutRow(title: "Previous list", shortcut: $preferences.previousList)
+                modifier("Quick paste: hold with 1 to 9", $preferences.quickPasteModifier, not: preferences.plainTextModifier)
+                modifier("Plain text: hold with Return or a quick paste", $preferences.plainTextModifier, not: preferences.quickPasteModifier)
+            }
+            Button("Reset All Shortcuts") { preferences.resetShortcuts() }
+        }
+    }
+
+    private func modifier(_ title: String, _ value: Binding<UInt>, not other: UInt) -> some View {
+        let all: [NSEvent.ModifierFlags] = [.command, .shift, .option, .control]
+        return Picker(title, selection: value) {
+            ForEach(all.map(\.rawValue).filter { $0 != other }, id: \.self) { Text(NSEvent.ModifierFlags(rawValue: $0).symbols) }
+        }
+    }
+}
+
+private struct ShortcutRow: View {
+    let title: String
+    @Binding var shortcut: Shortcut
+    @State private var monitor: Any?
+
+    var body: some View {
+        LabeledContent(title) {
+            Button(monitor == nil ? shortcut.label : "Press keys…") { monitor == nil ? start() : stop() }.monospacedDigit()
+        }
+        .onDisappear(perform: stop)
+    }
+
+    private func start() {
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            MainActor.assumeIsolated {
+                if event.keyCode == 53 { stop() } else if let new = Shortcut(event: event) { shortcut = new; stop() } else { NSSound.beep() }
+            }
+            return nil
+        }
+    }
+
+    private func stop() {
+        monitor.map(NSEvent.removeMonitor)
+        monitor = nil
+    }
+}
+
+private struct AISettings: View {
+    @Environment(AppModel.self) private var model
+
+    private var command: String { Bundle.main.executablePath ?? "" }
+
+    private var configuration: String {
+        """
+        {
+          "mcpServers": {
+            "clipboard-plus": {
+              "command": "\(command)",
+              "args": ["--mcp"]
+            }
+          }
+        }
+        """
+    }
+
+    var body: some View {
+        @Bindable var preferences = model.preferences
+        Form {
+            Section {
+                Toggle("Let AI tools on this Mac use your clips", isOn: $preferences.mcpEnabled)
+            } footer: {
+                Text("Any tool you connect can read your whole history and boards, and add clips and boards. Locked boards stay hidden. The tool may send what it reads to its own service.")
+            }
+            if preferences.mcpEnabled {
+                Section("Add this to your tool's MCP configuration") {
+                    Text(configuration).font(.system(size: 11.5).monospaced()).textSelection(.enabled)
+                    Button("Copy Configuration") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(configuration, forType: .string)
+                    }
+                }
+            }
+        }
+    }
+}

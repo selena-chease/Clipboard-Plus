@@ -1,0 +1,767 @@
+import AppKit
+import Carbon.HIToolbox
+import ClipboardCore
+import UniformTypeIdentifiers
+
+enum ListID: Hashable {
+    case history, suggested, board(UUID)
+}
+
+extension UTType {
+    static let clip = UTType(exportedAs: "com.macoding.clipboardplus.clip")
+    static let board = UTType(exportedAs: "com.macoding.clipboardplus.board")
+}
+
+@MainActor @Observable
+final class AppModel {
+    static let shared = AppModel()
+
+    let store: ClipStore
+    let preferences = Preferences()
+    let lock = BoardLock()
+    @ObservationIgnored let watcher = ClipboardWatcher()
+    /// The windows this model opens and closes. Set by the app delegate.
+    @ObservationIgnored weak var windows: WindowController?
+
+    private(set) var boards: [Board] = []
+    private(set) var clips: [Clip] = []
+    var list: ListID = .history { didSet { if list != oldValue { listChanged() } } }
+
+    var words = "" { didSet { if words != oldValue { reload(selectFirst: true) } } }
+    var kinds: Set<ClipKind> = [] { didSet { reload(selectFirst: true) } }
+    var sources: Set<String> = [] { didSet { reload(selectFirst: true) } }
+    var boardFilter: Set<UUID> = [] { didSet { reload(selectFirst: true) } }
+    var date: DateFilter? { didSet { reload(selectFirst: true) } }
+    var showsFilters = false
+    var isSearchFocused = false
+    private(set) var allSources: [(id: String, name: String)] = []
+    @ObservationIgnored private var limit = 300
+
+    var selection: Set<UUID> = []
+    private(set) var cursor: UUID?
+    @ObservationIgnored private var anchor: UUID?
+
+    var renamingClip: UUID?
+    var renamingBoard: UUID?
+    var isPreviewing = false { didSet { windows?.updatePreview() } }
+    private(set) var targetApp: NSRunningApplication?
+    private(set) var notice: String?
+    @ObservationIgnored private var noticeTask: Task<Void, Never>?
+
+    var queue = PasteQueue()
+    private(set) var isQueueOpen = false
+    @ObservationIgnored var dragged: [UUID] = []
+
+    private(set) var pausedUntil: Date?
+    @ObservationIgnored private var resumeTask: Task<Void, Never>?
+
+    private struct UndoStep {
+        let records: [ClipRecord]
+        let thumbnails: [UUID: Data]
+    }
+    @ObservationIgnored private var undoSteps: [UndoStep] = []
+    @ObservationIgnored private let images = NSCache<NSUUID, NSImage>()
+
+    private init() {
+        do {
+            store = try ClipStore(directory: AppEnvironment.dataDirectory)
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "Clipboard Plus can't open its clip database."
+            alert.informativeText = "\(AppEnvironment.dataDirectory.path)\n\(error)"
+            alert.runModal()
+            exit(1)
+        }
+        watcher.rules = { [preferences] in preferences.captureRules }
+        watcher.isPaused = { [weak self] in self?.pausedUntil != nil }
+        watcher.onCopy = { [weak self] in self?.capture($0) }
+        lock.onLock = { [weak self] in self?.reload() }
+        applyRetention()
+        reload()
+    }
+
+    /// Runs a store change and tells the user if it fails.
+    private func attempt(_ body: () throws -> Void) {
+        do { try body() } catch { show("That didn't work: \(error)") }
+    }
+
+    func show(_ message: String) {
+        notice = message
+        noticeTask?.cancel()
+        noticeTask = Task {
+            try? await Task.sleep(for: .seconds(2.6))
+            if !Task.isCancelled { notice = nil }
+        }
+    }
+
+    // MARK: Capture
+
+    private func capture(_ record: ClipRecord) {
+        attempt {
+            let clip = try store.add(record)
+            enrich(clip, blobs: record.blobs)
+            if isQueueOpen {
+                queue.add([clip])
+                armQueue()
+            }
+        }
+        reload()
+    }
+
+    func enrich(_ clip: Clip, blobs: [Blob]) {
+        if clip.kind == .image, clip.recognizedText == nil, let data = PasteboardIO.imageData(blobs) {
+            Task {
+                guard let text = await TextRecognition.text(in: data), var latest = try? store.clip(clip.id) else { return }
+                latest.recognizedText = text
+                try? store.update(latest)
+                reload()
+            }
+        }
+        if clip.kind == .link, clip.linkTitle == nil, preferences.fetchesLinkPreviews,
+           let url = URL(string: clip.text), Classifier.isSafeToFetch(url) {
+            Task {
+                let (title, image) = await LinkPreview.fetch(url)
+                guard var latest = try? store.clip(clip.id) else { return }
+                latest.linkTitle = title
+                try? store.update(latest)
+                if let image { try? store.setThumbnail(image, for: clip.id) }
+                reload()
+            }
+        }
+    }
+
+    func applyRetention() {
+        attempt { try store.applyRetention(preferences.retention) }
+    }
+
+    func pause(for seconds: TimeInterval?) {
+        resumeTask?.cancel()
+        pausedUntil = seconds.map { Date().addingTimeInterval($0) } ?? .distantFuture
+        guard let seconds else { return }
+        resumeTask = Task {
+            try? await Task.sleep(for: .seconds(seconds))
+            if !Task.isCancelled { resume() }
+        }
+    }
+
+    func resume() {
+        resumeTask?.cancel()
+        watcher.check() // Skip whatever was copied during the pause.
+        pausedUntil = nil
+    }
+
+    // MARK: Lists
+
+    var isSearching: Bool { query.isSearching }
+
+    var query: ClipQuery {
+        var query = ClipQuery(words: words)
+        query.kinds = kinds
+        query.sources = sources
+        query.boards = boardFilter
+        query.date = date
+        query.limit = limit
+        if query.isSearching {
+            query.scope = .everywhere
+        } else if case .board(let id) = list {
+            query.scope = .board(id)
+        }
+        return query
+    }
+
+    var currentBoard: Board? {
+        guard case .board(let id) = list else { return nil }
+        return boards.first { $0.id == id }
+    }
+
+    var needsUnlock: Bool { !isSearching && currentBoard?.isLocked == true && !lock.isUnlocked }
+
+    var lists: [ListID] {
+        [.history] + (preferences.showsSuggestions ? [.suggested] : []) + boards.map { .board($0.id) }
+    }
+
+    func reload(selectFirst: Bool = false) {
+        attempt {
+            boards = try store.boards()
+            if case .board(let id) = list, !boards.contains(where: { $0.id == id }) { list = .history }
+            if needsUnlock {
+                clips = []
+            } else if list == .suggested, !isSearching {
+                clips = try store.suggestions(for: targetApp?.bundleIdentifier)
+            } else {
+                clips = try store.fetch(query)
+            }
+            allSources = try store.sources()
+        }
+        let visible = Set(clips.map(\.id))
+        selection.formIntersection(visible)
+        if selectFirst || selection.isEmpty { select(clips.first?.id) }
+        windows?.updatePreview()
+    }
+
+    func loadMore(after clip: Clip) {
+        guard clips.count >= limit, clip.id == clips.last?.id else { return }
+        limit += 300
+        reload()
+    }
+
+    private func listChanged() {
+        limit = 300
+        reload(selectFirst: true)
+        if needsUnlock { unlock() }
+    }
+
+    func unlock() {
+        Task {
+            if await lock.unlock() { reload(selectFirst: true) }
+            windows?.focusShelf()
+        }
+    }
+
+    func step(_ offset: Int) {
+        clearSearch()
+        let index = (lists.firstIndex(of: list) ?? 0) + offset
+        list = lists[(index + lists.count) % lists.count]
+    }
+
+    func clearSearch() {
+        words = ""
+        if !kinds.isEmpty { kinds = [] }
+        if !sources.isEmpty { sources = [] }
+        if !boardFilter.isEmpty { boardFilter = [] }
+        if date != nil { date = nil }
+        showsFilters = false
+        isSearchFocused = false
+    }
+
+    // MARK: Selection
+
+    var selectedClips: [Clip] { clips.filter { selection.contains($0.id) } }
+    var cursorClip: Clip? { clips.first { $0.id == cursor } }
+
+    func select(_ id: UUID?) {
+        selection = id.map { [$0] } ?? []
+        cursor = id
+        anchor = id
+        if isPreviewing { windows?.updatePreview() }
+    }
+
+    func click(_ clip: Clip) {
+        let flags = NSEvent.modifierFlags
+        isSearchFocused = false
+        if flags.contains(.shift) {
+            extend(to: clip.id)
+        } else if flags.contains(.command) {
+            if selection.contains(clip.id), selection.count > 1 { selection.remove(clip.id) } else { selection.insert(clip.id) }
+            cursor = clip.id
+            anchor = clip.id
+        } else {
+            select(clip.id)
+        }
+    }
+
+    private func extend(to id: UUID) {
+        guard let from = clips.firstIndex(where: { $0.id == anchor }), let to = clips.firstIndex(where: { $0.id == id }) else { return select(id) }
+        selection = Set(clips[min(from, to)...max(from, to)].map(\.id))
+        cursor = id
+    }
+
+    private func move(_ offset: Int, extending: Bool) {
+        guard let index = clips.firstIndex(where: { $0.id == cursor }) else { return select(clips.first?.id) }
+        let id = clips[min(max(index + offset, 0), clips.count - 1)].id
+        if extending { extend(to: id) } else { select(id) }
+    }
+
+    /// The clips an action on `clip` applies to: the selection if the clip is part of it.
+    func group(for clip: Clip) -> [Clip] {
+        selection.contains(clip.id) ? selectedClips : [clip]
+    }
+
+    // MARK: Shelf
+
+    func openShelf() {
+        let front = NSWorkspace.shared.frontmostApplication
+        if front?.processIdentifier != ProcessInfo.processInfo.processIdentifier { targetApp = front }
+        lock.shelfOpened()
+        clearSearch()
+        applyRetention()
+        if needsUnlock { list = .history }
+        reload(selectFirst: true)
+        windows?.showShelf()
+    }
+
+    func closeShelf() {
+        isPreviewing = false
+        renamingClip = nil
+        renamingBoard = nil
+        lock.shelfClosed()
+        windows?.hideShelf()
+    }
+
+    func toggleShelf() {
+        windows?.isShelfVisible == true ? closeShelf() : openShelf()
+    }
+
+    // MARK: Pasting
+
+    func paste(_ clips: [Clip], plain: Bool = false) {
+        guard !clips.isEmpty else { return }
+        write(clips, plain: plain || preferences.alwaysPlainText)
+        if let target = targetApp?.bundleIdentifier { for clip in clips { try? store.recordPaste(clip, into: target) } }
+        guard preferences.pastesToActiveApp, DirectPaste.isAllowed else {
+            show("Copied. Press ⌘V to paste.")
+            Task {
+                try? await Task.sleep(for: .seconds(0.9))
+                closeShelf()
+            }
+            return
+        }
+        closeShelf()
+        Task {
+            try? await Task.sleep(for: .milliseconds(120))
+            DirectPaste.pressPaste()
+            try? await Task.sleep(for: .milliseconds(400))
+            armQueue()
+        }
+    }
+
+    private func write(_ clips: [Clip], plain: Bool) {
+        attempt { PasteboardIO.write(try store.records(clips.map(\.id)), plain: plain, to: AppEnvironment.pasteboard) }
+    }
+
+    func copy(_ clips: [Clip]) {
+        write(clips, plain: preferences.alwaysPlainText)
+        show(clips.count == 1 ? "Copied" : "Copied \(clips.count) clips")
+    }
+
+    func open(_ clips: [Clip]) {
+        for clip in clips {
+            if clip.kind == .link, let url = URL(string: clip.text) { NSWorkspace.shared.open(url) }
+            clip.fileURLs.forEach { NSWorkspace.shared.open($0) }
+        }
+        if clips.contains(where: { $0.kind == .link || $0.kind == .file }) { closeShelf() }
+    }
+
+    // MARK: Editing
+
+    private func remember(_ ids: [UUID]) throws {
+        var thumbnails: [UUID: Data] = [:]
+        for id in ids { thumbnails[id] = try store.thumbnail(id) }
+        undoSteps.append(UndoStep(records: try store.records(ids), thumbnails: thumbnails))
+        if undoSteps.count > 20 { undoSteps.removeFirst() }
+    }
+
+    func undo() {
+        guard let step = undoSteps.popLast() else { return show("Nothing to undo") }
+        attempt {
+            try store.restore(step.records)
+            for (id, data) in step.thumbnails { try store.setThumbnail(data, for: id) }
+        }
+        step.records.forEach { images.removeObject(forKey: $0.clip.id as NSUUID) }
+        reload()
+        if let id = step.records.first?.clip.id, clips.contains(where: { $0.id == id }) { select(id) }
+    }
+
+    func delete(_ clips: [Clip]) {
+        guard !clips.isEmpty else { return }
+        let next = self.clips.first { !clips.contains($0) && ($0.id == cursor) }
+            ?? self.clips.drop { !clips.contains($0) }.first { !clips.contains($0) }
+            ?? self.clips.last { !clips.contains($0) }
+        attempt {
+            try remember(clips.map(\.id))
+            // In a board, delete means "take off the board". Elsewhere it means history,
+            // except for search results that only live on a board.
+            let isBoardList = currentBoard != nil && !isSearching
+            let boardOnly = clips.filter { isBoardList || !$0.inHistory }.map(\.id)
+            try store.remove(boardOnly, fromBoard: true)
+            try store.remove(clips.map(\.id).filter { !boardOnly.contains($0) }, fromBoard: false)
+        }
+        reload()
+        select(next?.id)
+        show("Deleted. ⌘Z brings it back.")
+    }
+
+    func rename(_ clip: Clip, to title: String) {
+        renamingClip = nil
+        var clip = clip
+        clip.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if clip.title?.isEmpty == true { clip.title = nil }
+        attempt {
+            try remember([clip.id])
+            try store.update(clip)
+        }
+        reload()
+    }
+
+    func replaceContents(of clip: Clip, with blobs: [Blob]) {
+        guard let new = PasteboardIO.record(blobs: blobs) else { return show("An empty clip can't be saved.") }
+        attempt {
+            guard var latest = try store.clip(clip.id) else {
+                try store.add(new)
+                return
+            }
+            try remember([clip.id])
+            if latest.text != new.clip.text { latest.linkTitle = nil }
+            latest.kind = new.clip.kind
+            latest.text = new.clip.text
+            latest.fingerprint = new.clip.fingerprint
+            if new.clip.kind == .image { latest.recognizedText = nil }
+            try store.update(latest, blobs: blobs)
+            images.removeObject(forKey: clip.id as NSUUID)
+            enrich(latest, blobs: blobs)
+        }
+        reload()
+    }
+
+    func add(_ record: ClipRecord) {
+        attempt {
+            var record = record
+            record.clip.sourceName = record.clip.sourceName ?? "Clipboard Plus"
+            let clip = try store.add(record)
+            if let board = currentBoard, !needsUnlock { try store.pin([clip.id], to: board.id) }
+            enrich(clip, blobs: record.blobs)
+        }
+        reload(selectFirst: true)
+    }
+
+    func image(for clip: Clip) -> NSImage? {
+        if let cached = images.object(forKey: clip.id as NSUUID) { return cached }
+        var data = try? store.thumbnail(clip.id)
+        if data == nil, clip.kind == .image, let blobs = try? store.blobs(clip.id),
+           let full = PasteboardIO.imageData(blobs), let small = ImageTools.thumbnail(full) {
+            try? store.setThumbnail(small, for: clip.id)
+            data = small
+        }
+        guard let data, let image = NSImage(data: data) else { return nil }
+        images.setObject(image, forKey: clip.id as NSUUID)
+        return image
+    }
+
+    // MARK: Boards
+
+    func createBoard(with clips: [Clip] = []) {
+        attempt {
+            let board = try store.createBoard(name: "New board", color: boards.count % Theme.boardColors.count)
+            if !clips.isEmpty { try store.pin(clips.map(\.id), to: board.id) }
+            clearSearch()
+            reload()
+            list = .board(board.id)
+            renamingBoard = board.id
+        }
+    }
+
+    func update(_ board: Board) {
+        attempt { try store.update(board) }
+        reload()
+    }
+
+    func pin(_ clips: [Clip], to board: Board) {
+        guard !clips.isEmpty else { return }
+        var makesCopy = false
+        if board.isLocked {
+            let choice = ask("Move or copy to “\(board.name)”?",
+                             "This board is locked. Moving hides the clip from history; copying leaves it there too.",
+                             ["Move", "Copy", "Cancel"])
+            guard choice < 2 else { return }
+            makesCopy = choice == 1
+        }
+        attempt {
+            if makesCopy {
+                try store.duplicate(clips.map(\.id), to: board.id)
+            } else {
+                try remember(clips.map(\.id))
+                try store.pin(clips.map(\.id), to: board.id)
+            }
+        }
+        reload()
+        show("Added to \(board.name)")
+    }
+
+    func unpin(_ clips: [Clip]) {
+        attempt {
+            try remember(clips.map(\.id))
+            try store.remove(clips.map(\.id), fromBoard: true)
+        }
+        reload()
+    }
+
+    func delete(_ board: Board) {
+        Task {
+            if board.isLocked { guard await lock.unlock() else { return } }
+            let detail = board.isLocked ? "Every clip on this locked board is deleted too. This can't be undone."
+                : "Clips that are also in history stay there. The others are deleted. This can't be undone."
+            guard ask("Delete “\(board.name)”?", detail, ["Delete", "Cancel"], destructive: true) == 0 else { return }
+            attempt { try store.deleteBoard(board) }
+            reload()
+        }
+    }
+
+    func setLocked(_ board: Board, _ isLocked: Bool) {
+        Task {
+            guard await lock.authenticate(reason: isLocked ? "lock “\(board.name)”" : "remove the lock from “\(board.name)”") else { return }
+            var board = board
+            board.isLocked = isLocked
+            update(board)
+            windows?.focusShelf()
+        }
+    }
+
+    func dropClips(before target: Clip) {
+        guard currentBoard != nil, !isSearching, !dragged.contains(target.id) else { return }
+        var ids = clips.map(\.id).filter { !dragged.contains($0) }
+        guard let index = ids.firstIndex(of: target.id), dragged.allSatisfy({ id in clips.contains { $0.id == id } }) else { return }
+        ids.insert(contentsOf: dragged, at: index)
+        attempt { try store.reorderClips(ids) }
+        reload()
+    }
+
+    func dropBoard(_ id: UUID, before target: Board) {
+        guard id != target.id, let from = boards.firstIndex(where: { $0.id == id }),
+              let to = boards.firstIndex(of: target) else { return }
+        var ids = boards.map(\.id)
+        ids.remove(at: from)
+        ids.insert(id, at: to)
+        attempt { try store.reorderBoards(ids) }
+        reload()
+    }
+
+    func jumpToList(of clip: Clip) {
+        let id = clip.id
+        clearSearch()
+        list = clip.inHistory ? .history : clip.boardID.map { .board($0) } ?? .history
+        while !clips.contains(where: { $0.id == id }), clips.count >= limit {
+            limit += 1000
+            reload()
+        }
+        select(id)
+    }
+
+    /// Returns the index of the chosen button.
+    func ask(_ title: String, _ detail: String, _ buttons: [String], destructive: Bool = false) -> Int {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = detail
+        buttons.forEach { alert.addButton(withTitle: $0) }
+        alert.buttons.first?.hasDestructiveAction = destructive
+        alert.window.level = .popUpMenu
+        NSApp.activate()
+        let choice = alert.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+        windows?.focusShelf()
+        return choice
+    }
+
+    // MARK: Queue
+
+    func toggleQueue() {
+        if windows?.isShelfVisible == true, !selectedClips.isEmpty {
+            startQueue(with: selectedClips)
+            closeShelf()
+        } else if isQueueOpen {
+            closeQueue()
+        } else {
+            startQueue()
+        }
+    }
+
+    func startQueue(with clips: [Clip] = []) {
+        if !isQueueOpen {
+            let plain = queue.pastesPlainText
+            queue = PasteQueue()
+            queue.pastesPlainText = plain
+            isQueueOpen = true
+            windows?.showQueue()
+        }
+        queue.add(clips)
+        armQueue()
+    }
+
+    func closeQueue() {
+        isQueueOpen = false
+        windows?.hideQueue()
+    }
+
+    /// Puts the front clip on the pasteboard, ready for the next ⌘V.
+    func armQueue() {
+        guard isQueueOpen, let next = queue.next else { return }
+        write([next], plain: queue.pastesPlainText)
+    }
+
+    /// The user pressed ⌘V: the front clip is used, the next one takes its place.
+    func advanceQueue() {
+        guard isQueueOpen, queue.next != nil else { return }
+        queue.take()
+        finishQueueStep()
+    }
+
+    private func finishQueueStep() {
+        if queue.next == nil { closeQueue() } else { armQueue() }
+    }
+
+    func pasteFromQueue(_ clip: Clip) {
+        guard queue.take(clip.id) != nil else { return }
+        pasteQueued([clip])
+    }
+
+    func pasteWholeQueue() {
+        pasteQueued(queue.takeAll())
+    }
+
+    private func pasteQueued(_ clips: [Clip]) {
+        guard !clips.isEmpty else { return }
+        write(clips, plain: queue.pastesPlainText)
+        guard preferences.pastesToActiveApp, DirectPaste.isAllowed else {
+            // The clip stays on the pasteboard; arming the next one would overwrite it.
+            if queue.next == nil { closeQueue() }
+            return
+        }
+        Task {
+            try? await Task.sleep(for: .milliseconds(150))
+            DirectPaste.pressPaste()
+            try? await Task.sleep(for: .milliseconds(400))
+            finishQueueStep()
+        }
+    }
+
+    func removeFromQueue(_ clip: Clip) {
+        queue.take(clip.id)
+        armQueue()
+    }
+
+    // MARK: Sharing and board files
+
+    func shareItems(_ clips: [Clip]) -> [Any] {
+        clips.flatMap { clip -> [Any] in
+            switch clip.kind {
+            case .image: (try? store.blobs(clip.id)).flatMap(PasteboardIO.imageData).flatMap(NSImage.init(data:)).map { [$0] } ?? []
+            case .link: [URL(string: clip.text) as Any? ?? clip.text]
+            case .file: clip.fileURLs
+            default: [clip.text]
+            }
+        }
+    }
+
+    private struct BoardFile: Codable {
+        var name: String
+        var color: Int
+        var clips: [ClipRecord]
+    }
+
+    func export(_ board: Board) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = board.name + ".clipboard"
+        panel.message = "The file holds every clip on this board, unencrypted."
+        closeShelf()
+        NSApp.activate()
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            var query = ClipQuery(scope: .board(board.id))
+            query.limit = .max
+            let records = try store.records(try store.fetch(query).map(\.id))
+            try JSONEncoder().encode(BoardFile(name: board.name, color: board.color, clips: records)).write(to: url)
+        } catch { NSAlert(error: error).runModal() }
+    }
+
+    func importBoard() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: "clipboard") ?? .json]
+        closeShelf()
+        NSApp.activate()
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let file = try JSONDecoder().decode(BoardFile.self, from: Data(contentsOf: url))
+            let board = try store.createBoard(name: file.name, color: abs(file.color % Theme.boardColors.count))
+            try store.restore(file.clips.enumerated().map { index, record in
+                var record = record
+                record.clip.id = UUID()
+                record.clip.boardID = board.id
+                record.clip.inHistory = false
+                record.clip.position = Double(index + 1)
+                return record
+            })
+            openShelf()
+            list = .board(board.id)
+        } catch { NSAlert(error: error).runModal() }
+    }
+
+    // MARK: Keyboard
+
+    /// Handles a key press in the shelf or preview. Returns false to let the text field have it.
+    func handle(_ event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection(.shortcut)
+        let key = Int(event.keyCode)
+        let quick = NSEvent.ModifierFlags(rawValue: preferences.quickPasteModifier)
+        let plain = NSEvent.ModifierFlags(rawValue: preferences.plainTextModifier)
+
+        if renamingClip != nil || renamingBoard != nil {
+            guard key == kVK_Escape else { return false }
+            renamingClip = nil
+            renamingBoard = nil
+            return true
+        }
+        if preferences.nextList.matches(event), !isSearchFocused || words.isEmpty { step(1); return true }
+        if preferences.previousList.matches(event), !isSearchFocused || words.isEmpty { step(-1); return true }
+
+        let digits = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9]
+        if let number = digits.firstIndex(of: key), flags == quick || flags == quick.union(plain) {
+            if clips.indices.contains(number) { paste([clips[number]], plain: flags != quick) }
+            return true
+        }
+
+        if flags.contains(.command) { return handleCommand(event.charactersIgnoringModifiers?.lowercased() ?? "", key, flags) }
+
+        switch key {
+        case kVK_Escape:
+            if isPreviewing { isPreviewing = false } else if isSearching || isSearchFocused { clearSearch() } else { closeShelf() }
+        case kVK_Tab: isSearchFocused.toggle()
+        case kVK_Return, kVK_ANSI_KeypadEnter:
+            if isSearchFocused { isSearchFocused = false } else { paste(selectedClips, plain: flags == plain) }
+        case kVK_DownArrow where isSearchFocused: isSearchFocused = false
+        case _ where isSearchFocused && windows?.isEditingText == true: return false
+        case kVK_LeftArrow: move(-1, extending: flags == .shift)
+        case kVK_RightArrow: move(1, extending: flags == .shift)
+        case kVK_Space: if cursorClip != nil { isPreviewing.toggle() }
+        case kVK_Delete, kVK_ForwardDelete: delete(selectedClips)
+        default:
+            // Typing anywhere starts a search.
+            guard let text = event.characters, let scalar = text.unicodeScalars.first, flags.isDisjoint(with: .control),
+                  !CharacterSet.controlCharacters.contains(scalar), !(0xF700...0xF8FF).contains(scalar.value) else { return false }
+            words += text
+            isSearchFocused = true
+        }
+        return true
+    }
+
+    private func handleCommand(_ character: String, _ key: Int, _ flags: NSEvent.ModifierFlags) -> Bool {
+        if flags == [.command, .shift] {
+            switch character {
+            case "n": createBoard()
+            case "l": lock.lock()
+            default: return false
+            }
+            return true
+        }
+        guard flags == .command else { return false }
+        switch key {
+        case kVK_UpArrow: select(clips.first?.id); return true
+        case kVK_DownArrow: select(clips.last?.id); return true
+        default: break
+        }
+        // While typing, these belong to the search field.
+        if isSearchFocused, ["a", "c", "v", "x", "z"].contains(character) { return false }
+        switch character {
+        case "a": selection = Set(clips.map(\.id))
+        case "c": copy(selectedClips)
+        case "z": undo()
+        case "f": if isSearchFocused { showsFilters.toggle() } else { isSearchFocused = true }
+        case "g": if isSearching, let clip = selectedClips.first, selection.count == 1 { jumpToList(of: clip) }
+        case "r": renamingClip = cursor
+        case "e": if let clip = cursorClip { windows?.openEditor(for: clip) }
+        case "n": windows?.openEditor(for: nil)
+        case "o": open(selectedClips)
+        case "t": pausedUntil == nil ? pause(for: nil) : resume()
+        case ",": windows?.openSettings()
+        default: return false
+        }
+        return true
+    }
+}
