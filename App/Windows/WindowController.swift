@@ -185,6 +185,14 @@ final class WindowController: NSObject, NSWindowDelegate {
 
     func close(_ key: String) { titled[key]?.close() }
 
+    func closeEditors(on boards: Set<UUID>) {
+        for key in Array(titled.keys) {
+            guard let id = UUID(uuidString: key), let clip = try? model.store.clip(id),
+                  let board = clip.boardID, boards.contains(board) else { continue }
+            close(key)
+        }
+    }
+
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow else { return }
         titled = titled.filter { $0.value !== window }

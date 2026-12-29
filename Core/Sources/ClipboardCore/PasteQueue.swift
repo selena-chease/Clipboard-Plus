@@ -6,7 +6,11 @@ public struct PasteQueue: Equatable, Sendable {
     /// Newest first: new clips join the front.
     public private(set) var isReversed = false
     public var pastesPlainText = false
-    private var undoStack: [[Clip]] = []
+    private struct Snapshot: Equatable, Sendable {
+        let clips: [Clip]
+        let isReversed: Bool
+    }
+    private var undoStack: [Snapshot] = []
 
     public init() {}
 
@@ -14,12 +18,13 @@ public struct PasteQueue: Equatable, Sendable {
     public var canUndo: Bool { !undoStack.isEmpty }
 
     private mutating func remember() {
-        undoStack.append(clips)
+        undoStack.append(Snapshot(clips: clips, isReversed: isReversed))
         if undoStack.count > 50 { undoStack.removeFirst() }
     }
 
     public mutating func add(_ new: [Clip]) {
-        let fresh = new.filter { clip in !clips.contains { $0.id == clip.id } }
+        var known = Set(clips.map(\.id))
+        let fresh = new.filter { known.insert($0.id).inserted }
         if isReversed { clips.insert(contentsOf: fresh.reversed(), at: 0) } else { clips += fresh }
     }
 
@@ -42,7 +47,7 @@ public struct PasteQueue: Equatable, Sendable {
               let to = clips.firstIndex(where: { $0.id == target }) else { return }
         remember()
         let clip = clips.remove(at: from)
-        clips.insert(clip, at: to)
+        clips.insert(clip, at: from < to ? to - 1 : to)
     }
 
     public mutating func reverse() {
@@ -54,7 +59,17 @@ public struct PasteQueue: Equatable, Sendable {
     /// Restores the list as it was before the last change. Clips added since then stay.
     public mutating func undo() {
         guard let previous = undoStack.popLast() else { return }
-        let added = clips.filter { clip in !previous.contains { $0.id == clip.id } }
-        clips = previous + added
+        let added = clips.filter { clip in !previous.clips.contains { $0.id == clip.id } }
+        isReversed = previous.isReversed
+        clips = isReversed ? added + previous.clips : previous.clips + added
+    }
+
+    /// Permanently removes clips from both the visible queue and its undo snapshots.
+    public mutating func discard(_ ids: Set<UUID>) {
+        clips.removeAll { ids.contains($0.id) }
+        undoStack = undoStack.map { Snapshot(clips: $0.clips.filter { !ids.contains($0.id) }, isReversed: $0.isReversed) }
+    }
+    public var allReferencedIDs: Set<UUID> {
+        Set((clips + undoStack.flatMap(\.clips)).map(\.id))
     }
 }

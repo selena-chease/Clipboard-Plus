@@ -75,7 +75,8 @@ final class AppModel {
         watcher.rules = { [preferences] in preferences.captureRules }
         watcher.isPaused = { [weak self] in self?.pausedUntil != nil }
         watcher.onCopy = { [weak self] in self?.capture($0) }
-        lock.onLock = { [weak self] in self?.reload() }
+        lock.onLock = { [weak self] in self?.hideLockedContent() }
+        pruneImageExports()
         applyRetention()
         reload()
     }
@@ -306,8 +307,12 @@ final class AppModel {
 
     func paste(_ clips: [Clip], plain: Bool = false) {
         guard !clips.isEmpty else { return }
-        write(clips, plain: plain || preferences.alwaysPlainText)
+        guard write(clips, plain: plain || preferences.alwaysPlainText) else { return }
         if let target = targetApp?.bundleIdentifier { for clip in clips { try? store.recordPaste(clip, into: target) } }
+        finishPaste()
+    }
+
+    private func finishPaste() {
         guard preferences.pastesToActiveApp, DirectPaste.isAllowed else {
             show("Copied. Press ⌘V to paste.")
             Task {
@@ -325,13 +330,48 @@ final class AppModel {
         }
     }
 
-    private func write(_ clips: [Clip], plain: Bool) {
-        attempt { PasteboardIO.write(try store.records(clips.map(\.id)), plain: plain, to: AppEnvironment.pasteboard) }
+    @discardableResult
+    private func write(_ clips: [Clip], plain: Bool) -> Bool {
+        do {
+            let records = try store.records(clips.map(\.id))
+            guard records.count == clips.count,
+                  PasteboardIO.write(records, plain: plain, to: AppEnvironment.pasteboard) else {
+                show("The selected content could not be copied.")
+                return false
+            }
+            return true
+        } catch { show("Couldn't copy: \(error.localizedDescription)"); return false }
     }
 
     func copy(_ clips: [Clip]) {
-        write(clips, plain: preferences.alwaysPlainText)
+        guard write(clips, plain: preferences.alwaysPlainText) else { return }
         show(clips.count == 1 ? "Copied" : "Copied \(clips.count) clips")
+    }
+
+    // Image files stay available long enough for apps to complete file-URL paste/upload.
+    private var imageExportDirectory: URL { AppEnvironment.dataDirectory.appendingPathComponent("Temporary Image Exports", isDirectory: true) }
+
+    private func pruneImageExports() {
+        let fm = FileManager.default
+        let cutoff = Date().addingTimeInterval(-86_400)
+        for folder in (try? fm.contentsOfDirectory(at: imageExportDirectory, includingPropertiesForKeys: [.creationDateKey])) ?? [] {
+            if let date = try? folder.resourceValues(forKeys: [.creationDateKey]).creationDate, date < cutoff {
+                try? fm.removeItem(at: folder)
+            }
+        }
+    }
+
+    func transferImagesAsFiles(_ clips: [Clip], paste: Bool) {
+        do {
+            pruneImageExports()
+            let records = try store.records(clips.map(\.id))
+            let urls = try records.flatMap { try PasteboardIO.exportImageFiles($0, to: imageExportDirectory) }
+            guard let record = PasteboardIO.fileRecord(urls),
+                  PasteboardIO.write([record], plain: false, to: AppEnvironment.pasteboard) else {
+                return show("Couldn't prepare image files.")
+            }
+            if paste { finishPaste() } else { show("Copied \(urls.count) image file\(urls.count == 1 ? "" : "s")") }
+        } catch { show("Couldn't prepare image files: \(error.localizedDescription)") }
     }
 
     func open(_ clips: [Clip]) {
@@ -502,8 +542,26 @@ final class AppModel {
             var board = board
             board.isLocked = isLocked
             update(board)
+            if isLocked { hideLockedContent() }
             windows?.focusShelf()
         }
+    }
+
+    private func hideLockedContent() {
+        let locked = Set(boards.filter(\.isLocked).map(\.id))
+        let privateIDs = queue.allReferencedIDs.filter { id in
+            guard let clip = try? store.clip(id) else { return true }
+            return clip.boardID.map(locked.contains) ?? false
+        }
+        if !privateIDs.isEmpty {
+            queue.discard(privateIDs)
+            if isQueueOpen { armQueue() }
+        }
+        // Undo snapshots and editor windows must not bypass a newly applied lock.
+        undoSteps.removeAll()
+        images.removeAllObjects()
+        windows?.closeEditors(on: locked)
+        reload()
     }
 
     func dropClips(before target: Clip) {
@@ -594,7 +652,8 @@ final class AppModel {
     }
 
     private func finishQueueStep() {
-        if queue.next == nil { closeQueue() } else { armQueue() }
+        // Leave the empty queue accessible so the user can undo the final paste.
+        armQueue()
     }
 
     func pasteFromQueue(_ clip: Clip) {
@@ -608,10 +667,9 @@ final class AppModel {
 
     private func pasteQueued(_ clips: [Clip]) {
         guard !clips.isEmpty else { return }
-        write(clips, plain: queue.pastesPlainText)
+        guard write(clips, plain: queue.pastesPlainText) else { queue.undo(); return }
         guard preferences.pastesToActiveApp, DirectPaste.isAllowed else {
             // The clip stays on the pasteboard; arming the next one would overwrite it.
-            if queue.next == nil { closeQueue() }
             return
         }
         Task {

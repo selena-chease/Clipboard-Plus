@@ -19,8 +19,8 @@ final class BoardLock {
 
     func authenticate(reason: String) async -> Bool {
         let context = LAContext()
-        // A Mac without a password has nothing to check against.
-        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else { return true }
+        // An unavailable authentication service must not silently unlock private content.
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else { return false }
         return (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) ?? false
     }
 

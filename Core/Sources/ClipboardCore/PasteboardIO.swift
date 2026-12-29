@@ -1,5 +1,6 @@
 import AppKit
 import CryptoKit
+import UniformTypeIdentifiers
 
 public struct CaptureRules: Sendable {
     public var ignoredApps: Set<String> = []
@@ -93,6 +94,39 @@ public enum PasteboardIO {
         imageTypes.lazy.compactMap { type in blobs.first { $0.type == type }?.data }.first
     }
 
+    /// Writes each copied image to a private, uniquely named folder. Preserve the actual
+    /// encoded format (including animated GIFs) rather than re-encoding to PNG.
+    public static func exportImageFiles(_ record: ClipRecord, to directory: URL) throws -> [URL] {
+        guard record.clip.kind == .image else { return [] }
+        let groups = Dictionary(grouping: record.blobs, by: \.item).sorted { $0.key < $1.key }
+        let folder = directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let fm = FileManager.default
+        var urls: [URL] = []
+        do {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            for (_, blobs) in groups {
+                guard let blob = imageTypes.lazy.compactMap({ type in blobs.first { $0.type == type } }).first,
+                      let ext = UTType(blob.type)?.preferredFilenameExtension, !blob.data.isEmpty else { continue }
+                let url = folder.appendingPathComponent("Image-\(urls.count + 1).\(ext)")
+                try blob.data.write(to: url, options: .atomic)
+                try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+                urls.append(url)
+            }
+            if urls.isEmpty { try fm.removeItem(at: folder) }
+            return urls
+        } catch {
+            try? fm.removeItem(at: folder)
+            throw error
+        }
+    }
+
+    public static func fileRecord(_ urls: [URL]) -> ClipRecord? {
+        let blobs = urls.filter(\.isFileURL).enumerated().map { index, url in
+            Blob(item: index, type: "public.file-url", data: Data(url.absoluteString.utf8))
+        }
+        return record(blobs: blobs)
+    }
+
     public static func attributedString(_ record: ClipRecord) -> NSAttributedString {
         if let rtf = record.blobs.first(where: { $0.type == "public.rtf" }),
            let rich = NSAttributedString(rtf: rtf.data, documentAttributes: nil) { return rich }
@@ -100,9 +134,16 @@ public enum PasteboardIO {
     }
 
     /// Writes clips as one paste. Several text clips are joined with line breaks.
-    public static func write(_ records: [ClipRecord], plain: Bool, to pasteboard: NSPasteboard) {
-        guard !records.isEmpty else { return }
+    @discardableResult
+    public static func write(_ records: [ClipRecord], plain: Bool, to pasteboard: NSPasteboard) -> Bool {
+        let items = pasteboardItems(records, plain: plain)
+        guard !items.isEmpty else { return false }
         pasteboard.clearContents()
+        return pasteboard.writeObjects(items)
+    }
+
+    static func pasteboardItems(_ records: [ClipRecord], plain: Bool) -> [NSPasteboardItem] {
+        guard !records.isEmpty else { return [] }
         var items: [NSPasteboardItem] = []
         let isTextual = records.allSatisfy { $0.clip.kind != .image && $0.clip.kind != .file }
 
@@ -120,7 +161,7 @@ public enum PasteboardIO {
             items = [item]
         } else {
             for record in records {
-                if plain, record.clip.kind == .file {
+                if plain, record.clip.kind != .image {
                     let item = NSPasteboardItem()
                     item.setString(record.clip.text, forType: .string)
                     items.append(item)
@@ -134,6 +175,6 @@ public enum PasteboardIO {
             }
         }
         items.first?.setData(Data(), forType: ownType)
-        pasteboard.writeObjects(items)
+        return items
     }
 }

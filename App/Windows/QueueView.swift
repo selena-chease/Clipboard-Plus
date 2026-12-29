@@ -18,7 +18,7 @@ struct QueueView: View {
                 Menu {
                     Button("Paste All  ⌃⌥⌘V") { model.pasteWholeQueue() }
                     Button("Reverse Order") { model.queue.reverse(); model.armQueue() }
-                    Toggle("Paste as Plain Text", isOn: $model.queue.pastesPlainText)
+                    Toggle("Paste as Plain Text", isOn: Binding(get: { model.queue.pastesPlainText }, set: { model.queue.pastesPlainText = $0; model.armQueue() }))
                     Divider()
                     Button("Remove All", role: .destructive) { _ = model.queue.takeAll() }
                 } label: { Image(systemName: "ellipsis") }

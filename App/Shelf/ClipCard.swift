@@ -205,6 +205,10 @@ struct ClipMenu: View {
         Button("Paste\(model.targetApp?.localizedName.map { " to \($0)" } ?? "")") { model.paste(clips) }
         Button("Paste as Plain Text") { model.paste(clips, plain: true) }
         Button("Copy") { model.copy(clips) }
+        if clips.allSatisfy({ $0.kind == .image }) {
+            Button("Paste as Image File") { model.transferImagesAsFiles(clips, paste: true) }
+            Button("Copy as Image File") { model.transferImagesAsFiles(clips, paste: false) }
+        }
         Button("Add to Queue") { model.startQueue(with: clips) }
         Divider()
         Menu("Add to Board") {
@@ -242,6 +246,14 @@ extension AppModel {
             if let blob = (try? store.blobs(clip.id))?.first(where: { UTType($0.type)?.conforms(to: .image) == true }) {
                 provider.suggestedName = clip.title ?? "Image"
                 provider.registerDataRepresentation(forTypeIdentifier: blob.type, visibility: .all) { $0(blob.data, nil); return nil }
+                provider.registerFileRepresentation(forTypeIdentifier: blob.type, fileOptions: [], visibility: .all) { completion in
+                    do {
+                        let record = ClipRecord(clip: clip, blobs: [blob])
+                        let files = try PasteboardIO.exportImageFiles(record, to: AppEnvironment.dataDirectory.appendingPathComponent("Temporary Image Exports", isDirectory: true))
+                        completion(files.first, false, nil)
+                    } catch { completion(nil, false, error) }
+                    return nil
+                }
             }
         case .text, .color:
             provider = NSItemProvider()

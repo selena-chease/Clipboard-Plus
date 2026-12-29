@@ -61,7 +61,10 @@ public final class ClipStore {
                 existing.createdAt = record.clip.createdAt
                 existing.sourceID = record.clip.sourceID
                 existing.sourceName = record.clip.sourceName
-                try update(existing)
+                // A second copy can have the same visible text but different formatting.
+                // Keep the user's title/board and refresh the actual pasteboard payload.
+                if try blobs(existing.id) == record.blobs { try update(existing) }
+                else { try update(existing, blobs: record.blobs) }
                 return existing
             }
         }
@@ -273,15 +276,18 @@ public final class ClipStore {
 
     /// Adds independent copies to a board and leaves the originals where they are.
     public func duplicate(_ ids: [UUID], to board: UUID) throws {
-        var copies: [UUID] = []
-        for var record in try records(ids) {
-            record.clip.id = UUID()
-            record.clip.boardID = nil
-            record.clip.inHistory = false
-            try db.transaction { try insert(record) }
-            copies.append(record.clip.id)
+        let originals = try records(ids)
+        try db.transaction {
+            var next = try db.rows("SELECT coalesce(max(position), 0) FROM clips WHERE board = ?", [.init(board)]) { $0.double(0) }.first ?? 0
+            for var record in originals {
+                next += 1
+                record.clip.id = UUID()
+                record.clip.boardID = board
+                record.clip.inHistory = false
+                record.clip.position = next
+                try insert(record)
+            }
         }
-        try pin(copies, to: board)
     }
 
     public func reorderClips(_ ids: [UUID]) throws {
