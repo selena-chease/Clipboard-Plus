@@ -90,7 +90,7 @@ final class Preferences {
         retention = (d.object(forKey: "retention") as? Int).flatMap(Retention.init) ?? .month
         pastesToActiveApp = bool("pastesToActiveApp", true)
         alwaysPlainText = bool("alwaysPlainText", false)
-        fetchesLinkPreviews = bool("fetchesLinkPreviews", true)
+        fetchesLinkPreviews = bool("fetchesLinkPreviews", false)
         showsMenuBarIcon = bool("showsMenuBarIcon", true)
         ignoresConfidential = bool("ignoresConfidential", true)
         ignoresTransient = bool("ignoresTransient", true)

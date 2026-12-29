@@ -64,7 +64,7 @@ struct PreviewView: View {
         case .link:
             if let url = URL(string: clip.text), url.scheme?.hasPrefix("http") == true { WebPage(url: url) } else { Text(clip.text).textSelection(.enabled) }
         case .file:
-            if let url = clip.fileURLs.first, FileManager.default.fileExists(atPath: url.path) { FilePreview(url: url) } else { Text("This file has been moved or deleted.") }
+            if let url = clip.fileURLs.first, FileManager.default.fileExists(atPath: url.path) { FilePreview(url: url) } else { Text("This file can't be found on this Mac.") }
         case .color:
             let color = (NSColor(hexText: clip.text) ?? .gray).usingColorSpace(.sRGB) ?? .gray
             Color(nsColor: color).overlay(alignment: .bottomLeading) {

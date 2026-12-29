@@ -95,14 +95,14 @@ public final class MCPServer {
             let board = try store.createBoard(name: title, color: try store.boards().count)
             return ["id": board.id.uuidString, "name": board.name]
         case "add_to_board":
-            let clip = try clip(args["clip_id"]), board = try board(args["board_id"])
+            let clip = try clip(args["clip_id"]), board = try privateBoard(args["board_id"])
             try store.pin([clip.id], to: board.id)
             return ["clip_id": clip.id.uuidString, "board_id": board.id.uuidString]
         case "create_clip":
             guard var record = PasteboardIO.textRecord(args["text"] as? String ?? "") else {
                 throw ToolError(message: "The text is empty.")
             }
-            let target = args["board_id"] == nil ? nil : try board(args["board_id"])
+            let target = args["board_id"] == nil ? nil : try privateBoard(args["board_id"])
             record.clip.title = args["title"] as? String
             record.clip.sourceName = "AI tool"
             let saved = try store.add(record)
@@ -123,6 +123,13 @@ public final class MCPServer {
         guard let id = (value as? String).flatMap(UUID.init),
               let board = try store.boards().first(where: { $0.id == id && !$0.isLocked })
         else { throw ToolError(message: "No board with that id.") }
+        return board
+    }
+
+    /// Adding to a shared board sends content to other people, so that stays with the user.
+    private func privateBoard(_ value: Any?) throws -> Board {
+        let board = try board(value)
+        guard !board.isShared else { throw ToolError(message: "That board is shared with other people. Add clips to it in Clipboard Plus.") }
         return board
     }
 

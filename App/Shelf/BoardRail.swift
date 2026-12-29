@@ -84,6 +84,12 @@ struct BoardRow: View {
                 .background(Theme.slip, in: RoundedRectangle(cornerRadius: 6))
             } else {
                 RailLabel(name: board.name, isActive: isActive) { mark }
+                    .overlay(alignment: .trailing) {
+                        if board.isShared {
+                            Image(systemName: "person.2.fill").font(.system(size: 9)).foregroundStyle(Theme.faded).padding(.trailing, 8)
+                                .help("Shared board").accessibilityLabel("Shared")
+                        }
+                    }
             }
         }
         .buttonStyle(.plain)
@@ -116,11 +122,16 @@ struct BoardRow: View {
                 }
             }
             Divider()
-            if board.isLocked {
+            if board.isShared {
+                Button("Invite People…") { model.windows?.openCode(for: board.sharedVault ?? "", title: "Invite people to “\(board.name)”") }
+                if model.sync.owns(board) { Button("Stop Sharing…") { SyncDialogs.stopSharing(board) } }
+                else { Button("Leave Board…") { SyncDialogs.leave(board) } }
+            } else if board.isLocked {
                 if model.lock.isUnlocked { Button("Lock Now") { model.lock.lock() } }
                 Button("Remove Lock…") { model.setLocked(board, false) }
             } else {
                 Button("Lock…") { model.setLocked(board, true) }
+                Button("Share…") { SyncDialogs.share(board) }
             }
             Button("Export…") {
                 Task {
@@ -128,8 +139,10 @@ struct BoardRow: View {
                     model.export(board)
                 }
             }
-            Divider()
-            Button("Delete…", role: .destructive) { model.delete(board) }
+            if !board.isShared || model.sync.owns(board) {
+                Divider()
+                Button(board.isShared ? "Delete for Everyone…" : "Delete…", role: .destructive) { model.delete(board) }
+            }
         }
     }
 

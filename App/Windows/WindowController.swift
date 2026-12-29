@@ -149,9 +149,10 @@ final class WindowController: NSObject, NSWindowDelegate {
             let isOurs = event.cgEvent?.getIntegerValueField(.eventSourceUserData) == DirectPaste.marker
             guard isPaste, !isOurs else { return }
             // Give the app in front time to read the pasteboard before the next clip replaces it.
+            let change = MainActor.assumeIsolated { AppEnvironment.pasteboard.changeCount }
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(250))
-                self?.model.advanceQueue()
+                self?.model.advanceQueue(after: change)
             }
         }
         onQueueVisibility()
@@ -198,8 +199,14 @@ final class WindowController: NSObject, NSWindowDelegate {
         titled = titled.filter { $0.value !== window }
     }
 
-    func openSettings() {
-        open("settings", title: "Clipboard Plus Settings", size: NSSize(width: 540, height: 520), SettingsView())
+    func openSettings(_ tab: SettingsView.Tab = .general) {
+        open("settings", title: "Clipboard Plus Settings", size: NSSize(width: 540, height: 520), SettingsView(tab: tab))
+    }
+
+    func openCode(for vault: String, title: String) {
+        let key = "code-" + vault
+        open(key, title: title, size: NSSize(width: 480, height: vault.isEmpty ? 260 : 440),
+             SyncCodeView(vault: vault) { [weak self] in self?.close(key) })
     }
 
     func openWelcome() {

@@ -89,6 +89,7 @@ private struct ShelfHeader: View {
                 Button("New Text Clip") { model.windows?.openEditor(for: nil) }
                 Button("Start Queue") { model.closeShelf(); model.startQueue() }
                 Button("Import Board…") { model.importBoard() }
+                Button("Join Shared Board…") { SyncDialogs.join() }
                 Divider()
                 Button("Settings…") { model.windows?.openSettings() }
             } label: { Image(systemName: "ellipsis") }
@@ -118,6 +119,7 @@ private struct ShelfHeader: View {
         model.kinds.sorted { $0.rawValue < $1.rawValue }.map { kind in Chip(label: kind.label) { model.kinds.remove(kind) } }
             + model.allSources.filter { model.sources.contains($0.id) }.map { app in Chip(label: app.name) { model.sources.remove(app.id) } }
             + model.boards.filter { model.boardFilter.contains($0.id) }.map { board in Chip(label: board.name) { model.boardFilter.remove(board.id) } }
+            + model.devices.sorted().map { device in Chip(label: device) { model.devices.remove(device) } }
             + (model.date.map { [Chip(label: $0.label) { model.date = nil }] } ?? [])
     }
 
@@ -135,7 +137,8 @@ private struct ShelfHeader: View {
         let apps = model.allSources.filter { matches($0.name) && !model.sources.contains($0.id) }.map { app in chip(app.name) { model.sources.insert(app.id) } }
         let boards = model.boards.filter { matches($0.name) && !$0.isLocked && !model.boardFilter.contains($0.id) }.map { board in chip(board.name) { model.boardFilter.insert(board.id) } }
         let dates = DateFilter.allCases.filter { matches($0.label) && model.date != $0 }.map { date in chip(date.label) { model.date = date } }
-        return Array((kinds + apps + boards + dates).prefix(3))
+        let devices = model.allDevices.filter { model.allDevices.count > 1 && matches($0) && !model.devices.contains($0) }.map { device in chip(device) { model.devices.insert(device) } }
+        return Array((kinds + apps + boards + devices + dates).prefix(3))
     }
 }
 
@@ -168,6 +171,12 @@ private struct FilterBar: View {
                 if model.boards.contains(where: { !$0.isLocked }) { divider }
                 ForEach(model.boards.filter { !$0.isLocked }) { board in
                     chip(board.name, model.boardFilter.contains(board.id)) { model.boardFilter.formSymmetricDifference([board.id]) }
+                }
+                if model.allDevices.count > 1 {
+                    divider
+                    ForEach(model.allDevices, id: \.self) { device in
+                        chip(device, model.devices.contains(device)) { model.devices.formSymmetricDifference([device]) }
+                    }
                 }
                 if !model.allSources.isEmpty { divider }
                 ForEach(model.allSources.prefix(20), id: \.id) { app in

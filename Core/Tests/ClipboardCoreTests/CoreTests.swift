@@ -49,6 +49,26 @@ private func text(_ value: String, age: TimeInterval = 0) -> ClipRecord {
         #expect(try store.fetch(ClipQuery()).map(\.text) == ["one", "two"])
     }
 
+    @Test func repeatedCopyRefreshesItsActualRepresentations() throws {
+        let store = try makeStore()
+        let plain = text("same text")
+        var rich = plain
+        rich.blobs.append(Blob(type: "public.rtf", data: Data("{\\rtf1\\b same text}".utf8)))
+        let first = try store.add(plain)
+        let repeated = try store.add(rich)
+        #expect(first.id == repeated.id)
+        #expect(try store.blobs(first.id).contains { $0.type == "public.rtf" })
+        try store.add(plain)
+        #expect(try store.blobs(first.id) == plain.blobs)
+    }
+
+    @Test func failedBoardDuplicateDoesNotLeaveAnOrphan() throws {
+        let store = try makeStore()
+        let original = try store.add(text("original"))
+        #expect(throws: (any Error).self) { try store.duplicate([original.id], to: UUID()) }
+        #expect(try store.fetch(ClipQuery(scope: .everywhere)).map(\.id) == [original.id])
+    }
+
     @Test func searchFoldsAccentsAndFindsImageText() throws {
         let store = try makeStore()
         try store.add(text("Árvíztűrő tükörfúrógép"))
@@ -141,7 +161,14 @@ private func text(_ value: String, age: TimeInterval = 0) -> ClipRecord {
     }
 }
 
-@Suite(.serialized) struct PasteboardTests {
+private func systemPasteboardAvailable() -> Bool {
+    let board = NSPasteboard(name: .init("cp-probe-\(UUID())"))
+    defer { board.releaseGlobally() }
+    board.clearContents()
+    return board.setString("probe", forType: .string) && board.string(forType: .string) == "probe"
+}
+
+@Suite(.serialized, .enabled(if: systemPasteboardAvailable(), "Requires the macOS pasteboard service")) struct PasteboardTests {
     let board = NSPasteboard(name: .init("cp-tests"))
 
     private func read(_ rules: CaptureRules = CaptureRules(), app: String = "app") -> ClipRecord? {
@@ -206,6 +233,79 @@ private func text(_ value: String, age: TimeInterval = 0) -> ClipRecord {
         #expect(queue.clips.map(\.text) == ["d", "a", "c", "b"])
         #expect(queue.takeAll().count == 4)
         #expect(queue.next == nil)
+    }
+
+    @Test func movesBeforeTargetInEitherDirection() {
+        var queue = PasteQueue()
+        let clips = ["a", "b", "c", "d"].map { Clip(kind: .text, text: $0) }
+        queue.add(clips + [clips[0]])
+        queue.move(clips[0].id, before: clips[2].id)
+        #expect(queue.clips.map(\.text) == ["b", "a", "c", "d"])
+        queue.move(clips[3].id, before: clips[1].id)
+        #expect(queue.clips.map(\.text) == ["d", "b", "a", "c"])
+    }
+
+    @Test func undoRestoresDirectionAndDiscardIsPermanent() {
+        var queue = PasteQueue()
+        let clips = ["a", "b", "c"].map { Clip(kind: .text, text: $0) }
+        queue.add(clips)
+        queue.reverse()
+        queue.undo()
+        #expect(!queue.isReversed)
+        #expect(queue.clips == clips)
+        queue.take(clips[0].id)
+        queue.discard([clips[0].id])
+        queue.undo()
+        #expect(queue.clips == Array(clips.dropFirst()))
+        #expect(!queue.allReferencedIDs.contains(clips[0].id))
+    }
+}
+
+@Suite struct InMemoryPasteboardTests {
+    @Test func captureRulesRespectPrivacyMarkers() {
+        var rules = CaptureRules()
+        let ordinary = Set(["public.utf8-plain-text"])
+        #expect(PasteboardIO.shouldCapture(types: ordinary, sourceID: "app", rules: rules))
+        rules.ignoredApps = ["app"]
+        #expect(!PasteboardIO.shouldCapture(types: ordinary, sourceID: "app", rules: rules))
+        #expect(!PasteboardIO.shouldCapture(types: ordinary.union(["org.nspasteboard.ConcealedType"]), sourceID: "other", rules: rules))
+        #expect(!PasteboardIO.shouldCapture(types: ordinary.union(["org.nspasteboard.TransientType"]), sourceID: nil, rules: rules))
+        #expect(!PasteboardIO.shouldCapture(types: ordinary.union([PasteboardIO.ownType.rawValue]), sourceID: nil, rules: rules))
+    }
+
+    @Test func mixedPlainPasteDropsRichFormatting() throws {
+        var rich = text("formatted")
+        rich.blobs.append(Blob(type: "public.rtf", data: Data("{\\rtf1 formatted}".utf8)))
+        let file = try #require(PasteboardIO.fileRecord([URL(fileURLWithPath: "/tmp/a b.txt")]))
+        let items = PasteboardIO.pasteboardItems([rich, file], plain: true)
+        #expect(items.count == 2)
+        #expect(items.first?.string(forType: .string) == "formatted")
+        #expect(items.first?.data(forType: .rtf) == nil)
+        #expect(items.last?.string(forType: .string) == "/tmp/a b.txt")
+        #expect(items.last?.data(forType: .fileURL) == nil)
+    }
+
+    @Test func imageExportsKeepOriginalFormatAndCreateFileRecords() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let gif = try #require(Data(base64Encoded: "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"))
+        let record = try #require(PasteboardIO.record(blobs: [Blob(type: "com.compuserve.gif", data: gif), Blob(item: 1, type: "com.compuserve.gif", data: gif)]))
+        let urls = try PasteboardIO.exportImageFiles(record, to: root)
+        #expect(urls.count == 2)
+        #expect(urls.allSatisfy { $0.pathExtension == "gif" })
+        #expect(try Data(contentsOf: urls[0]) == gif)
+        let files = try #require(PasteboardIO.fileRecord(urls))
+        #expect(files.clip.kind == .file)
+        #expect(files.clip.fileURLs == urls)
+        #expect(PasteboardIO.pasteboardItems([files], plain: false).count == 2)
+        #expect(try PasteboardIO.exportImageFiles(text("hello"), to: root).isEmpty)
+    }
+
+    @Test func multiImageFingerprintIncludesAllImages() throws {
+        let first = Blob(type: "public.png", data: Data([1]))
+        let a = try #require(PasteboardIO.record(blobs: [first, Blob(item: 1, type: "public.png", data: Data([2]))]))
+        let b = try #require(PasteboardIO.record(blobs: [first, Blob(item: 1, type: "public.png", data: Data([3]))]))
+        #expect(a.clip.fingerprint != b.clip.fingerprint)
     }
 }
 

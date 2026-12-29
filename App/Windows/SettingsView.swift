@@ -5,12 +5,16 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct SettingsView: View {
+    enum Tab { case general, privacy, shortcuts, sync, ai }
+    @State var tab = Tab.general
+
     var body: some View {
-        TabView {
-            GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }
-            PrivacySettings().tabItem { Label("Privacy", systemImage: "hand.raised") }
-            ShortcutSettings().tabItem { Label("Shortcuts", systemImage: "keyboard") }
-            AISettings().tabItem { Label("AI Access", systemImage: "cable.connector") }
+        TabView(selection: $tab) {
+            GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }.tag(Tab.general)
+            PrivacySettings().tabItem { Label("Privacy", systemImage: "hand.raised") }.tag(Tab.privacy)
+            ShortcutSettings().tabItem { Label("Shortcuts", systemImage: "keyboard") }.tag(Tab.shortcuts)
+            SyncSettings().tabItem { Label("Sync", systemImage: "arrow.triangle.2.circlepath") }.tag(Tab.sync)
+            AISettings().tabItem { Label("AI Access", systemImage: "cable.connector") }.tag(Tab.ai)
         }
         .formStyle(.grouped).padding(.top, 8)
     }
@@ -28,7 +32,7 @@ private struct GeneralSettings: View {
                     ForEach([Retention.day, .week, .month, .year, .forever], id: \.self) { Text($0.label) }
                 }
                 Button("Erase History…", role: .destructive) {
-                    guard model.ask("Erase all history?", "Clips on boards stay. This can't be undone.", ["Erase", "Cancel"], destructive: true) == 0 else { return }
+                    guard model.ask("Erase all history?", "\(model.sync.isOn ? "This erases it on all your Macs. " : "")Clips on boards stay. This can't be undone.", ["Erase", "Cancel"], destructive: true) == 0 else { return }
                     try? model.store.eraseHistory()
                     model.reload()
                 }
@@ -55,11 +59,9 @@ private struct GeneralSettings: View {
         let count = (try? model.store.countExpiring(retention)) ?? 0
         if count > 0 {
             let title = count == 1 ? "Delete 1 older clip?" : "Delete \(count) older clips?"
-            guard model.ask(title, "They are older than \(retention.label). Clips on boards stay. This can't be undone.", ["Delete", "Cancel"], destructive: true) == 0 else { return }
+            guard model.ask(title, "They are older than \(retention.label). \(model.sync.isOn ? "This applies to all your Macs. " : "")Clips on boards stay. This can't be undone.", ["Delete", "Cancel"], destructive: true) == 0 else { return }
         }
-        model.preferences.retention = retention
-        model.applyRetention()
-        model.reload()
+        model.setRetention(retention)
     }
 
     private func setLogin(_ isOn: Bool) {
@@ -83,7 +85,7 @@ private struct PrivacySettings: View {
             } footer: { Text("These rely on the app you copy from marking its content, as most password managers do.") }
             Section {
                 Toggle("Load previews for copied links", isOn: $preferences.fetchesLinkPreviews)
-            } footer: { Text("Contacts the website once per link. Links that look like sign-in or one-time links are never loaded.") }
+            } footer: { Text("Off by default. When enabled, the app contacts copied websites. It attempts to skip sign-in and one-time links, but cannot identify every sensitive URL.") }
             Section { Toggle("Visible in screen sharing and recordings", isOn: $preferences.showsInScreenSharing) }
             Section {
                 List(preferences.ignoredApps, selection: $selection) { app in

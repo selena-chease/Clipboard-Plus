@@ -5,10 +5,11 @@ import ClipboardCore
 /// Lets a test script press keys inside an isolated test run. Not part of release builds.
 /// Post a distributed notification named `TestDriver.name` whose object is one command per line:
 /// `key <code> <characters> [cmd|shift|opt|ctrl…]`, `type <text>`, `height <points>`,
-/// `light`, `dark`, `settings`, `welcome`, `queue`, `paste`, `state`.
+/// `light`, `dark`, `settings`, `welcome`, `queue`, `paste`, `state`, `sync <path>`, `join <path>`,
+/// `share <path>`, `stop`, `code`, `open`, `pin`, `syncsettings`. The name ends in the test run's data folder name.
 @MainActor
 enum TestDriver {
-    static let name = Notification.Name("com.macoding.clipboardplus.test-driver")
+    static let name = Notification.Name("com.macoding.clipboardplus.test-driver." + AppEnvironment.dataDirectory.lastPathComponent)
 
     static func start() {
         guard AppEnvironment.isTestRun else { return }
@@ -42,6 +43,28 @@ enum TestDriver {
         case "settings": model.windows?.openSettings()
         case "welcome": model.windows?.openWelcome()
         case "queue": model.toggleQueue()
+        case "open": model.openShelf()
+        case "syncsettings": model.windows?.openSettings(.sync)
+        case "pin": model.boards.first(where: \.isShared).map { model.pin(model.selectedClips, to: $0) }
+        case "sync", "join":
+            // The code comes from the file that the other test run left next to the folder.
+            let root = URL(fileURLWithPath: rest), codeFile = URL(fileURLWithPath: rest + ".code")
+            let key = (try? String(contentsOf: codeFile, encoding: .utf8)).flatMap(SyncKey.init(code:)) ?? SyncKey()
+            do {
+                if parts[0] == "sync" {
+                    try model.sync.turnOn(at: root, key: key)
+                    try key.code.write(to: codeFile, atomically: true, encoding: .utf8)
+                } else {
+                    model.openWhenAvailable(try model.sync.join(at: root, key: key))
+                }
+            } catch { model.show("\(error)") }
+        case "share":
+            guard let board = model.boards.first(where: { !$0.isShared }), let shared = try? model.sync.share(board, at: URL(fileURLWithPath: rest)) else { return }
+            try? model.sync.code(for: shared.sharedVault ?? "")?.write(toFile: rest + ".code", atomically: true, encoding: .utf8)
+            model.reload()
+        case "stop":
+            if let board = model.boards.first(where: \.isShared) { Task { try? await model.sync.stopSharing(board, keepsCopy: true) } }
+        case "code": model.windows?.openCode(for: model.boards.first(where: \.isShared)?.sharedVault ?? "", title: "Invite people")
         case "paste": model.advanceQueue()
         case "state":
             let state = "list=\(model.list) words='\(model.words)' search=\(model.isSearchFocused) clips=\(model.clips.count) "

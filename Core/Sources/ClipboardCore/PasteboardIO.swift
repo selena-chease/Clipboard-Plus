@@ -6,6 +6,8 @@ public struct CaptureRules: Sendable {
     public var ignoredApps: Set<String> = []
     public var ignoreConfidential = true
     public var ignoreTransient = true
+    /// Skips Universal Clipboard copies, which arrive through sync anyway.
+    public var ignoreOtherDevices = false
     public init() {}
 }
 
@@ -21,10 +23,7 @@ public enum PasteboardIO {
     public static func read(_ pasteboard: NSPasteboard, sourceID: String?, sourceName: String?,
                             rules: CaptureRules) -> ClipRecord? {
         let types = Set((pasteboard.types ?? []).map(\.rawValue))
-        guard !types.contains(ownType.rawValue) else { return nil }
-        if let sourceID, rules.ignoredApps.contains(sourceID) { return nil }
-        if rules.ignoreConfidential, confidential.contains(where: types.contains) { return nil }
-        if rules.ignoreTransient, transient.contains(where: types.contains) { return nil }
+        guard shouldCapture(types: types, sourceID: sourceID, rules: rules) else { return nil }
 
         var blobs: [Blob] = []
         var size = 0
@@ -45,11 +44,20 @@ public enum PasteboardIO {
         return record(blobs: blobs, sourceID: sourceID, sourceName: sourceName)
     }
 
+    static func shouldCapture(types: Set<String>, sourceID: String?, rules: CaptureRules) -> Bool {
+        guard !types.contains(ownType.rawValue) else { return false }
+        if let sourceID, rules.ignoredApps.contains(sourceID) { return false }
+        if rules.ignoreConfidential, confidential.contains(where: types.contains) { return false }
+        if rules.ignoreTransient, transient.contains(where: types.contains) { return false }
+        if rules.ignoreOtherDevices, types.contains("com.apple.is-remote-clipboard") { return false }
+        return true
+    }
+
     public static func record(blobs: [Blob], sourceID: String? = nil, sourceName: String? = nil) -> ClipRecord? {
         func strings(_ type: String) -> [String] {
             blobs.filter { $0.type == type }.compactMap { String(data: $0.data, encoding: .utf8) }
         }
-        let files = strings("public.file-url").compactMap { URL(string: $0) }.map { $0.standardizedFileURL.path }
+        let files = strings("public.file-url").compactMap { URL(string: $0) }.filter(\.isFileURL).map { $0.standardizedFileURL.path }
         var text = strings("public.utf8-plain-text").joined(separator: "\n")
         if text.isEmpty { text = strings("public.url").first ?? "" }
         if text.isEmpty, let rtf = blobs.first(where: { $0.type == "public.rtf" }) {
@@ -83,7 +91,10 @@ public enum PasteboardIO {
         var hash = SHA256()
         hash.update(data: Data(kind.rawValue.utf8))
         if kind == .image {
-            hash.update(data: imageData(blobs) ?? Data())
+            let groups = Dictionary(grouping: blobs, by: \.item).sorted { $0.key < $1.key }
+            let images = groups.compactMap { imageData($0.value) }
+            if images.count == 1 { hash.update(data: images[0]) }
+            else { for image in images { hash.update(data: Data(SHA256.hash(data: image))) } }
         } else {
             hash.update(data: Data(text.utf8))
         }

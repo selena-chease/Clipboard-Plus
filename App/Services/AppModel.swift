@@ -19,6 +19,7 @@ final class AppModel {
     let store: ClipStore
     let preferences = Preferences()
     let lock = BoardLock()
+    let sync: SyncManager
     @ObservationIgnored let watcher = ClipboardWatcher()
     /// The windows this model opens and closes. Set by the app delegate.
     @ObservationIgnored weak var windows: WindowController?
@@ -31,10 +32,12 @@ final class AppModel {
     var kinds: Set<ClipKind> = [] { didSet { reload(selectFirst: true) } }
     var sources: Set<String> = [] { didSet { reload(selectFirst: true) } }
     var boardFilter: Set<UUID> = [] { didSet { reload(selectFirst: true) } }
+    var devices: Set<String> = [] { didSet { reload(selectFirst: true) } }
     var date: DateFilter? { didSet { reload(selectFirst: true) } }
     var showsFilters = false
     var isSearchFocused = false
     private(set) var allSources: [(id: String, name: String)] = []
+    private(set) var allDevices: [String] = []
     @ObservationIgnored private var limit = 300
 
     var selection: Set<UUID> = []
@@ -50,6 +53,8 @@ final class AppModel {
 
     var queue = PasteQueue()
     private(set) var isQueueOpen = false
+    @ObservationIgnored private var queueArmedChange: Int?
+    @ObservationIgnored private var queueArmedID: UUID?
     @ObservationIgnored var dragged: [UUID] = []
 
     private(set) var pausedUntil: Date?
@@ -72,13 +77,74 @@ final class AppModel {
             alert.runModal()
             exit(1)
         }
-        watcher.rules = { [preferences] in preferences.captureRules }
+        sync = SyncManager(store: store)
+        watcher.rules = { [preferences, sync] in
+            var rules = preferences.captureRules
+            rules.ignoreOtherDevices = sync.isOn
+            return rules
+        }
         watcher.isPaused = { [weak self] in self?.pausedUntil != nil }
         watcher.onCopy = { [weak self] in self?.capture($0) }
         lock.onLock = { [weak self] in self?.hideLockedContent() }
+        sync.onReceive = { [weak self] in self?.receivedChanges() }
+        sync.onSharingEnded = { [weak self] copy in
+            guard let self else { return }
+            reload()
+            if let copy { list = .board(copy.id) } else { show("A shared board is no longer available") }
+        }
         pruneImageExports()
+        loadRetention()
         applyRetention()
         reload()
+    }
+
+    // MARK: Sync
+
+    /// The store holds the setting, because it is the same on all of the user's Macs.
+    private func loadRetention() {
+        attempt {
+            if let value = try store.setting(ClipStore.retentionKey).flatMap(Int.init).flatMap(Retention.init) {
+                if value != preferences.retention { preferences.retention = value }
+            } else {
+                try store.setSetting(ClipStore.retentionKey, String(preferences.retention.rawValue))
+            }
+        }
+    }
+
+    func setRetention(_ retention: Retention) {
+        preferences.retention = retention
+        attempt { try store.setSetting(ClipStore.retentionKey, String(retention.rawValue)) }
+        applyRetention()
+        reload()
+    }
+
+    private func receivedChanges() {
+        let wasLocked = Set(boards.filter(\.isLocked).map(\.id))
+        images.removeAllObjects()
+        loadRetention()
+        reload()
+        if !Set(boards.filter(\.isLocked).map(\.id)).isSubset(of: wasLocked) { hideLockedContent() }
+        if let id = awaitedBoard, boards.contains(where: { $0.id == id }) {
+            awaitedBoard = nil
+            openShelf()
+            list = .board(id)
+        }
+    }
+
+    @ObservationIgnored private var awaitedBoard: UUID?
+
+    /// Opens a board that was just joined, once its first clips have arrived.
+    func openWhenAvailable(_ id: UUID) {
+        awaitedBoard = id
+        if boards.contains(where: { $0.id == id }) { receivedChanges() }
+    }
+
+    /// Explains itself and returns false when a clip or board belongs to a folder that is view-only here.
+    private func mayChange(_ clips: [Clip], on extra: Board? = nil) -> Bool {
+        let touched = boards.filter { board in board.isShared && (board.id == extra?.id || clips.contains { $0.boardID == board.id }) }
+        guard let board = touched.first(where: { !sync.canChange($0) }) else { return true }
+        show("You can only view “\(board.name)”")
+        return false
     }
 
     /// Runs a store change and tells the user if it fails.
@@ -99,6 +165,8 @@ final class AppModel {
 
     private func capture(_ record: ClipRecord) {
         attempt {
+            var record = record
+            record.clip.deviceName = SyncManager.deviceName
             let clip = try store.add(record)
             enrich(clip, blobs: record.blobs)
             if isQueueOpen {
@@ -112,7 +180,8 @@ final class AppModel {
     func enrich(_ clip: Clip, blobs: [Blob]) {
         if clip.kind == .image, clip.recognizedText == nil, let data = PasteboardIO.imageData(blobs) {
             Task {
-                guard let text = await TextRecognition.text(in: data), var latest = try? store.clip(clip.id) else { return }
+                guard let text = await TextRecognition.text(in: data), var latest = try? store.clip(clip.id),
+                      latest.fingerprint == clip.fingerprint else { return }
                 latest.recognizedText = text
                 try? store.update(latest)
                 reload()
@@ -122,10 +191,11 @@ final class AppModel {
            let url = URL(string: clip.text), Classifier.isSafeToFetch(url) {
             Task {
                 let (title, image) = await LinkPreview.fetch(url)
-                guard var latest = try? store.clip(clip.id) else { return }
+                guard var latest = try? store.clip(clip.id), latest.fingerprint == clip.fingerprint else { return }
                 latest.linkTitle = title
-                try? store.update(latest)
+                // The update makes the clip sync again, so the picture has to be there first.
                 if let image { try? store.setThumbnail(image, for: clip.id) }
+                try? store.update(latest)
                 reload()
             }
         }
@@ -160,6 +230,7 @@ final class AppModel {
         query.kinds = kinds
         query.sources = sources
         query.boards = boardFilter
+        query.devices = devices
         query.date = date
         query.limit = limit
         if query.isSearching {
@@ -193,11 +264,13 @@ final class AppModel {
                 clips = try store.fetch(query)
             }
             allSources = try store.sources()
+            allDevices = try store.devices()
         }
         let visible = Set(clips.map(\.id))
         selection.formIntersection(visible)
         if selectFirst || selection.isEmpty { select(clips.first?.id) }
         windows?.updatePreview()
+        if let unsent = try? store.hasUnsentChanges(), unsent { sync.changed() }
     }
 
     func loadMore(after clip: Clip) {
@@ -230,6 +303,7 @@ final class AppModel {
         if !kinds.isEmpty { kinds = [] }
         if !sources.isEmpty { sources = [] }
         if !boardFilter.isEmpty { boardFilter = [] }
+        if !devices.isEmpty { devices = [] }
         if date != nil { date = nil }
         showsFilters = false
         isSearchFocused = false
@@ -284,6 +358,7 @@ final class AppModel {
         let front = NSWorkspace.shared.frontmostApplication
         if front?.processIdentifier != ProcessInfo.processInfo.processIdentifier { targetApp = front }
         lock.shelfOpened()
+        sync.syncNow()
         clearSearch()
         applyRetention()
         if needsUnlock { list = .history }
@@ -403,7 +478,7 @@ final class AppModel {
     }
 
     func delete(_ clips: [Clip]) {
-        guard !clips.isEmpty else { return }
+        guard !clips.isEmpty, mayChange(clips) else { return }
         let next = self.clips.first { !clips.contains($0) && ($0.id == cursor) }
             ?? self.clips.drop { !clips.contains($0) }.first { !clips.contains($0) }
             ?? self.clips.last { !clips.contains($0) }
@@ -423,6 +498,7 @@ final class AppModel {
 
     func rename(_ clip: Clip, to title: String) {
         renamingClip = nil
+        guard mayChange([clip]) else { return }
         var clip = clip
         clip.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         if clip.title?.isEmpty == true { clip.title = nil }
@@ -434,6 +510,7 @@ final class AppModel {
     }
 
     func replaceContents(of clip: Clip, with blobs: [Blob]) {
+        guard mayChange([clip]) else { return }
         guard let new = PasteboardIO.record(blobs: blobs) else { return show("An empty clip can't be saved.") }
         attempt {
             guard var latest = try store.clip(clip.id) else {
@@ -445,7 +522,7 @@ final class AppModel {
             latest.kind = new.clip.kind
             latest.text = new.clip.text
             latest.fingerprint = new.clip.fingerprint
-            if new.clip.kind == .image { latest.recognizedText = nil }
+            latest.recognizedText = nil
             try store.update(latest, blobs: blobs)
             images.removeObject(forKey: clip.id as NSUUID)
             enrich(latest, blobs: blobs)
@@ -457,6 +534,7 @@ final class AppModel {
         attempt {
             var record = record
             record.clip.sourceName = record.clip.sourceName ?? "Clipboard Plus"
+            record.clip.deviceName = SyncManager.deviceName
             let clip = try store.add(record)
             if let board = currentBoard, !needsUnlock { try store.pin([clip.id], to: board.id) }
             enrich(clip, blobs: record.blobs)
@@ -491,12 +569,13 @@ final class AppModel {
     }
 
     func update(_ board: Board) {
+        guard mayChange([], on: board) else { return }
         attempt { try store.update(board) }
         reload()
     }
 
     func pin(_ clips: [Clip], to board: Board) {
-        guard !clips.isEmpty else { return }
+        guard !clips.isEmpty, mayChange([], on: board) else { return }
         var makesCopy = false
         if board.isLocked {
             let choice = ask("Move or copy to “\(board.name)”?",
@@ -509,15 +588,19 @@ final class AppModel {
             if makesCopy {
                 try store.duplicate(clips.map(\.id), to: board.id)
             } else {
-                try remember(clips.map(\.id))
+                // Into or out of a shared board clips are copied, so there is nothing to put back.
+                let isCopying = clips.contains { clip in boards.first { $0.id == clip.boardID }?.sharedVault != board.sharedVault }
+                if !isCopying { try remember(clips.map(\.id)) }
                 try store.pin(clips.map(\.id), to: board.id)
             }
         }
         reload()
+        if board.isLocked { hideLockedContent() }
         show("Added to \(board.name)")
     }
 
     func unpin(_ clips: [Clip]) {
+        guard mayChange(clips) else { return }
         attempt {
             try remember(clips.map(\.id))
             try store.remove(clips.map(\.id), fromBoard: true)
@@ -530,6 +613,11 @@ final class AppModel {
             if board.isLocked { guard await lock.unlock() else { return } }
             let detail = board.isLocked ? "Every clip on this locked board is deleted too. This can't be undone."
                 : "Clips that are also in history stay there. The others are deleted. This can't be undone."
+            if board.isShared {
+                guard ask("Delete “\(board.name)” for everyone?", "It disappears for everyone it is shared with. This can't be undone.", ["Delete", "Cancel"], destructive: true) == 0 else { return }
+                do { try await sync.stopSharing(board, keepsCopy: false) } catch { show(error.localizedDescription) }
+                return reload()
+            }
             guard ask("Delete “\(board.name)”?", detail, ["Delete", "Cancel"], destructive: true) == 0 else { return }
             attempt { try store.deleteBoard(board) }
             reload()
@@ -554,6 +642,9 @@ final class AppModel {
             return clip.boardID.map(locked.contains) ?? false
         }
         if !privateIDs.isEmpty {
+            if let id = queueArmedID, privateIDs.contains(id), queueArmedChange == AppEnvironment.pasteboard.changeCount {
+                AppEnvironment.pasteboard.clearContents()
+            }
             queue.discard(privateIDs)
             if isQueueOpen { armQueue() }
         }
@@ -565,7 +656,7 @@ final class AppModel {
     }
 
     func dropClips(before target: Clip) {
-        guard currentBoard != nil, !isSearching, !dragged.contains(target.id) else { return }
+        guard currentBoard != nil, !isSearching, !dragged.contains(target.id), mayChange([], on: currentBoard) else { return }
         var ids = clips.map(\.id).filter { !dragged.contains($0) }
         guard let index = ids.firstIndex(of: target.id), dragged.allSatisfy({ id in clips.contains { $0.id == id } }) else { return }
         ids.insert(contentsOf: dragged, at: index)
@@ -635,20 +726,34 @@ final class AppModel {
 
     func closeQueue() {
         isQueueOpen = false
+        queueArmedChange = nil
+        queueArmedID = nil
         windows?.hideQueue()
     }
 
     /// Puts the front clip on the pasteboard, ready for the next ⌘V.
     func armQueue() {
-        guard isQueueOpen, let next = queue.next else { return }
-        write([next], plain: queue.pastesPlainText)
+        queueArmedChange = nil
+        queueArmedID = nil
+        guard isQueueOpen, let next = queue.next, write([next], plain: queue.pastesPlainText) else { return }
+        queueArmedID = next.id
+        queueArmedChange = AppEnvironment.pasteboard.changeCount
     }
 
     /// The user pressed ⌘V: the front clip is used, the next one takes its place.
     func advanceQueue() {
         guard isQueueOpen, queue.next != nil else { return }
+        guard queueArmedID == queue.next?.id, queueArmedChange == AppEnvironment.pasteboard.changeCount else {
+            armQueue()
+            return
+        }
         queue.take()
         finishQueueStep()
+    }
+
+    func advanceQueue(after change: Int) {
+        guard queueArmedChange == change, AppEnvironment.pasteboard.changeCount == change else { return }
+        advanceQueue()
     }
 
     private func finishQueueStep() {
@@ -668,6 +773,8 @@ final class AppModel {
     private func pasteQueued(_ clips: [Clip]) {
         guard !clips.isEmpty else { return }
         guard write(clips, plain: queue.pastesPlainText) else { queue.undo(); return }
+        queueArmedID = nil
+        queueArmedChange = nil
         guard preferences.pastesToActiveApp, DirectPaste.isAllowed else {
             // The clip stays on the pasteboard; arming the next one would overwrite it.
             return

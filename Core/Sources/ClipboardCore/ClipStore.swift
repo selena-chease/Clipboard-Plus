@@ -10,10 +10,10 @@ public struct ClipRecord: Codable, Sendable {
 }
 
 public final class ClipStore {
-    private let db: Database
+    let db: Database
     private static let columns = """
         c.id, c.kind, c.title, c.text, c.recognized, c.link_title, c.source_id, c.source_name, \
-        c.created, c.board, c.position, c.in_history, c.fingerprint
+        c.created, c.board, c.position, c.in_history, c.fingerprint, c.device
         """
     private static let notLocked = "(c.board IS NULL OR c.board NOT IN (SELECT id FROM boards WHERE locked = 1))"
 
@@ -43,8 +43,8 @@ public final class ClipStore {
             CREATE TABLE IF NOT EXISTS thumbnails (
                 clip TEXT PRIMARY KEY REFERENCES clips(id) ON DELETE CASCADE, data BLOB NOT NULL);
             CREATE TABLE IF NOT EXISTS pastes (target TEXT NOT NULL, clip TEXT NOT NULL, kind TEXT NOT NULL, at REAL NOT NULL);
-            PRAGMA user_version = 1;
             """)
+        try prepareSync()
     }
 
     // MARK: Clips
@@ -61,6 +61,7 @@ public final class ClipStore {
                 existing.createdAt = record.clip.createdAt
                 existing.sourceID = record.clip.sourceID
                 existing.sourceName = record.clip.sourceName
+                existing.deviceName = record.clip.deviceName
                 // A second copy can have the same visible text but different formatting.
                 // Keep the user's title/board and refresh the actual pasteboard payload.
                 if try blobs(existing.id) == record.blobs { try update(existing) }
@@ -72,12 +73,12 @@ public final class ClipStore {
         return record.clip
     }
 
-    private func insert(_ record: ClipRecord) throws {
+    func insert(_ record: ClipRecord) throws {
         let c = record.clip
-        try db.run("INSERT OR REPLACE INTO clips VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", [
+        try db.run("INSERT OR REPLACE INTO clips VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", [
             .init(c.id), .text(c.kind.rawValue), .init(c.title), .text(c.text), .init(c.recognizedText),
             .init(c.linkTitle), .init(c.sourceID), .init(c.sourceName), .real(c.createdAt.timeIntervalSince1970),
-            .init(c.boardID), .real(c.position), .int(c.inHistory ? 1 : 0), .text(c.fingerprint), .text(c.searchText)])
+            .init(c.boardID), .real(c.position), .int(c.inHistory ? 1 : 0), .text(c.fingerprint), .text(c.searchText), .init(c.deviceName)])
         try write(record.blobs, for: c.id)
     }
 
@@ -93,11 +94,11 @@ public final class ClipStore {
         try db.transaction {
             try db.run("""
                 UPDATE clips SET kind=?, title=?, text=?, recognized=?, link_title=?, source_id=?, source_name=?,
-                created=?, board=?, position=?, in_history=?, fingerprint=?, search=? WHERE id=?
+                created=?, board=?, position=?, in_history=?, fingerprint=?, search=?, device=? WHERE id=?
                 """, [
                 .text(c.kind.rawValue), .init(c.title), .text(c.text), .init(c.recognizedText), .init(c.linkTitle),
                 .init(c.sourceID), .init(c.sourceName), .real(c.createdAt.timeIntervalSince1970), .init(c.boardID),
-                .real(c.position), .int(c.inHistory ? 1 : 0), .text(c.fingerprint), .text(c.searchText), .init(c.id)])
+                .real(c.position), .int(c.inHistory ? 1 : 0), .text(c.fingerprint), .text(c.searchText), .init(c.deviceName), .init(c.id)])
             if let blobs {
                 try db.run("DELETE FROM blobs WHERE clip = ?", [.init(c.id)])
                 try db.run("DELETE FROM thumbnails WHERE clip = ?", [.init(c.id)])
@@ -148,6 +149,7 @@ public final class ClipStore {
         anyOf("c.kind", query.kinds.map(\.rawValue))
         anyOf("c.source_id", Array(query.sources))
         anyOf("c.board", query.boards.map(\.uuidString))
+        anyOf("c.device", Array(query.devices))
         if let range = query.date?.range() {
             conditions.append("c.created BETWEEN ? AND ?")
             values += [.real(range.lowerBound.timeIntervalSince1970), .real(range.upperBound.timeIntervalSince1970)]
@@ -165,6 +167,11 @@ public final class ClipStore {
             SELECT c.source_id, max(c.source_name) FROM clips c
             WHERE c.source_id IS NOT NULL AND \(Self.notLocked) GROUP BY c.source_id ORDER BY count(*) DESC
             """) { (id: $0.string(0) ?? "", name: $0.string(1) ?? $0.string(0) ?? "") }
+    }
+
+    /// Macs that clips came from.
+    public func devices() throws -> [String] {
+        try db.rows("SELECT DISTINCT c.device FROM clips c WHERE c.device IS NOT NULL AND \(Self.notLocked) ORDER BY 1") { $0.string(0) ?? "" }
     }
 
     public func records(_ ids: [UUID]) throws -> [ClipRecord] {
@@ -198,13 +205,23 @@ public final class ClipStore {
         }
     }
 
-    private func dropOrphans() throws {
+    func dropOrphans() throws {
         try db.run("DELETE FROM clips WHERE in_history = 0 AND board IS NULL")
     }
 
     public func applyRetention(_ retention: Retention, now: Date = Date()) throws {
         guard let cutoff = retention.cutoff(now: now) else { return }
-        try leaveHistory(where: "created < ?", [.real(cutoff.timeIntervalSince1970)])
+        let values = [Database.Value.real(cutoff.timeIntervalSince1970)]
+        // Every Mac expires the same clips by itself, so this leaves no deletion record behind.
+        // Rows marked 2 tell the sync folder to drop its files.
+        try quietly {
+            try db.run("""
+                UPDATE sync SET deleted = 2, dirty = 1 WHERE id IN
+                (SELECT id FROM clips WHERE in_history = 1 AND board IS NULL AND created < ?)
+                """, values)
+            try db.run("UPDATE clips SET in_history = 0 WHERE in_history = 1 AND created < ?", values)
+            try dropOrphans()
+        }
         try db.run("DELETE FROM pastes WHERE at < ?", [.real(now.addingTimeInterval(-90 * 86_400).timeIntervalSince1970)])
     }
 
@@ -215,36 +232,32 @@ public final class ClipStore {
     }
 
     public func eraseHistory() throws {
-        try leaveHistory(where: "1", [])
-        try db.run("DELETE FROM pastes")
-    }
-
-    private func leaveHistory(where condition: String, _ values: [Database.Value]) throws {
         try db.transaction {
-            try db.run("UPDATE clips SET in_history = 0 WHERE in_history = 1 AND \(condition)", values)
+            try db.run("UPDATE clips SET in_history = 0 WHERE in_history = 1")
             try dropOrphans()
         }
+        try db.run("DELETE FROM pastes")
     }
 
     // MARK: Boards
 
     public func boards() throws -> [Board] {
-        try db.rows("SELECT id, name, color, position, locked FROM boards ORDER BY position") {
+        try db.rows("SELECT id, name, color, position, locked, vault FROM boards ORDER BY position") {
             Board(id: $0.uuid(0) ?? UUID(), name: $0.string(1) ?? "", color: $0.int(2),
-                  position: $0.double(3), isLocked: $0.int(4) == 1)
+                  position: $0.double(3), isLocked: $0.int(4) == 1, sharedVault: $0.string(5))
         }
     }
 
-    private func hasBoard(_ id: UUID) throws -> Bool {
+    func hasBoard(_ id: UUID) throws -> Bool {
         try !db.rows("SELECT 1 FROM boards WHERE id = ?", [.init(id)]) { _ in true }.isEmpty
     }
 
     @discardableResult
-    public func createBoard(name: String, color: Int) throws -> Board {
+    public func createBoard(name: String, color: Int, id: UUID = UUID(), sharedVault: String? = nil) throws -> Board {
         let last = try db.rows("SELECT coalesce(max(position), 0) FROM boards") { $0.double(0) }.first ?? 0
-        let board = Board(name: name, color: color, position: last + 1)
-        try db.run("INSERT INTO boards VALUES (?,?,?,?,0)",
-                   [.init(board.id), .text(name), .int(color), .real(board.position)])
+        let board = Board(id: id, name: name, color: color, position: last + 1, sharedVault: sharedVault)
+        try db.run("INSERT INTO boards (id, name, color, position, locked, vault) VALUES (?,?,?,?,0,?)",
+                   [.init(board.id), .text(name), .int(color), .real(board.position), .init(sharedVault)])
         return board
     }
 
@@ -263,8 +276,19 @@ public final class ClipStore {
         }
     }
 
+    private func sharedVault(ofBoard id: UUID?) throws -> String? {
+        guard let id else { return nil }
+        return try db.rows("SELECT vault FROM boards WHERE id = ?", [.init(id)]) { $0.string(0) }.first ?? nil
+    }
+
     /// Pins clips to the end of a board. A clip is on one board at a time, so this also moves it.
+    /// Into or out of a shared board, clips are copied: the shared one belongs to everybody on it.
     public func pin(_ ids: [UUID], to board: UUID) throws {
+        let vault = try sharedVault(ofBoard: board)
+        let crossing = try ids.filter { try sharedVault(ofBoard: clip($0)?.boardID) != vault }
+        if !crossing.isEmpty { try duplicate(crossing, to: board) }
+        let ids = ids.filter { !crossing.contains($0) }
+        guard !ids.isEmpty else { return }
         try db.transaction {
             var next = try db.rows("SELECT coalesce(max(position), 0) FROM clips WHERE board = ?", [.init(board)]) { $0.double(0) }.first ?? 0
             for id in ids {
@@ -277,15 +301,19 @@ public final class ClipStore {
     /// Adds independent copies to a board and leaves the originals where they are.
     public func duplicate(_ ids: [UUID], to board: UUID) throws {
         let originals = try records(ids)
+        let isShared = try sharedVault(ofBoard: board) != nil
         try db.transaction {
             var next = try db.rows("SELECT coalesce(max(position), 0) FROM clips WHERE board = ?", [.init(board)]) { $0.double(0) }.first ?? 0
             for var record in originals {
                 next += 1
+                let thumbnail = try thumbnail(record.clip.id)
                 record.clip.id = UUID()
+                if isShared { record.clip.deviceName = nil }
                 record.clip.boardID = board
                 record.clip.inHistory = false
                 record.clip.position = next
                 try insert(record)
+                if let thumbnail { try setThumbnail(thumbnail, for: record.clip.id) }
             }
         }
     }
@@ -314,6 +342,7 @@ public final class ClipStore {
     }
 
     /// Recent clips ranked by what was pasted into this app before, then by age.
+    /// Copies of a clip, such as one on a shared board, count as one and are listed once.
     public func suggestions(for target: String?, limit: Int = 12, now: Date = Date()) throws -> [Clip] {
         var query = ClipQuery(scope: .everywhere)
         query.limit = 200
@@ -321,22 +350,29 @@ public final class ClipStore {
         let past = try db.rows("SELECT clip, kind FROM pastes WHERE target = ? ORDER BY at DESC LIMIT 200",
                                [.text(target ?? "")]) { (clip: $0.uuid(0), kind: $0.string(1) ?? "") }
         let kinds = Dictionary(past.map { ($0.kind, 1.0) }, uniquingKeysWith: +)
-        let clips = Dictionary(past.map { ($0.clip, 1.0) }, uniquingKeysWith: +)
+        let contents = Dictionary(candidates.map { ($0.id, $0.fingerprint) }) { a, _ in a }
+        let pastes = Dictionary(past.compactMap { paste in paste.clip.flatMap { contents[$0] }.map { ($0, 1.0) } }, uniquingKeysWith: +)
         func score(_ clip: Clip) -> Double {
             let hours = max(0, now.timeIntervalSince(clip.createdAt)) / 3600
             let recency = 2 / (1 + hours / 4)
             let kind = past.isEmpty ? 0 : 1.5 * (kinds[clip.kind.rawValue] ?? 0) / Double(past.count)
             let copiedThere = clip.sourceID != nil && clip.sourceID == target ? 0.75 : 0
-            return recency + kind + min(clips[clip.id] ?? 0, 4) * 0.5 - copiedThere
+            return recency + kind + min(pastes[clip.fingerprint] ?? 0, 4) * 0.5 - copiedThere
         }
-        return candidates.map { ($0, score($0)) }.sorted { $0.1 > $1.1 }.prefix(limit).map(\.0)
+        var listed = Set<String>()
+        return candidates.map { ($0, score($0)) }
+            .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0.inHistory && !$1.0.inHistory }
+            .filter { listed.insert($0.0.fingerprint).inserted }
+            .prefix(limit).map(\.0)
     }
 
     private static func clip(_ row: Database.Row) -> Clip {
-        Clip(id: row.uuid(0) ?? UUID(), kind: ClipKind(rawValue: row.string(1) ?? "") ?? .text,
+        var clip = Clip(id: row.uuid(0) ?? UUID(), kind: ClipKind(rawValue: row.string(1) ?? "") ?? .text,
              title: row.string(2), text: row.string(3) ?? "", recognizedText: row.string(4),
              linkTitle: row.string(5), sourceID: row.string(6), sourceName: row.string(7),
              createdAt: Date(timeIntervalSince1970: row.double(8)), boardID: row.uuid(9),
              position: row.double(10), inHistory: row.int(11) == 1, fingerprint: row.string(12) ?? "")
+        clip.deviceName = row.string(13)
+        return clip
     }
 }

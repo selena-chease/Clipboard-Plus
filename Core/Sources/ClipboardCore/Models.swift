@@ -31,6 +31,8 @@ public struct Clip: Identifiable, Codable, Hashable, Sendable {
     public var linkTitle: String?
     public var sourceID: String?
     public var sourceName: String?
+    /// The Mac the clip was copied on.
+    public var deviceName: String?
     public var createdAt: Date
     public var boardID: UUID?
     public var position: Double
@@ -39,7 +41,7 @@ public struct Clip: Identifiable, Codable, Hashable, Sendable {
 
     public init(id: UUID = UUID(), kind: ClipKind, title: String? = nil, text: String,
                 recognizedText: String? = nil, linkTitle: String? = nil,
-                sourceID: String? = nil, sourceName: String? = nil, createdAt: Date = Date(),
+                sourceID: String? = nil, sourceName: String? = nil, deviceName: String? = nil, createdAt: Date = Date(),
                 boardID: UUID? = nil, position: Double = 0, inHistory: Bool = true,
                 fingerprint: String = UUID().uuidString) {
         self.id = id
@@ -50,6 +52,7 @@ public struct Clip: Identifiable, Codable, Hashable, Sendable {
         self.linkTitle = linkTitle
         self.sourceID = sourceID
         self.sourceName = sourceName
+        self.deviceName = deviceName
         self.createdAt = createdAt
         self.boardID = boardID
         self.position = position
@@ -80,13 +83,18 @@ public struct Board: Identifiable, Codable, Equatable, Sendable {
     public var color: Int
     public var position: Double
     public var isLocked: Bool
+    /// The shared folder this board syncs through, or nil for a private board.
+    public var sharedVault: String?
 
-    public init(id: UUID = UUID(), name: String, color: Int = 0, position: Double = 0, isLocked: Bool = false) {
+    public var isShared: Bool { sharedVault != nil }
+
+    public init(id: UUID = UUID(), name: String, color: Int = 0, position: Double = 0, isLocked: Bool = false, sharedVault: String? = nil) {
         self.id = id
         self.name = name
         self.color = color
         self.position = position
         self.isLocked = isLocked
+        self.sharedVault = sharedVault
     }
 }
 
@@ -127,6 +135,7 @@ public struct ClipQuery: Equatable, Sendable {
     public var kinds: Set<ClipKind> = []
     public var sources: Set<String> = []
     public var boards: Set<UUID> = []
+    public var devices: Set<String> = []
     public var date: DateFilter?
     public var limit = 300
 
@@ -135,7 +144,7 @@ public struct ClipQuery: Equatable, Sendable {
         self.words = words
     }
 
-    public var hasFilters: Bool { !kinds.isEmpty || !sources.isEmpty || !boards.isEmpty || date != nil }
+    public var hasFilters: Bool { !kinds.isEmpty || !sources.isEmpty || !boards.isEmpty || !devices.isEmpty || date != nil }
     public var isSearching: Bool { hasFilters || !words.trimmingCharacters(in: .whitespaces).isEmpty }
 }
 

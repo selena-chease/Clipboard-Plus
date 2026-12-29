@@ -29,7 +29,7 @@ struct WelcomeView: View {
             }
             VStack(alignment: .leading, spacing: 6) {
                 Text("Your clips stay on this Mac").font(.headline)
-                Text("Content that apps mark as confidential is skipped. Add other apps to skip in Settings, Privacy.")
+                Text("They leave it only if you turn on sync or share a board. Content that apps mark as confidential is skipped. Add other apps to skip in Settings, Privacy.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)

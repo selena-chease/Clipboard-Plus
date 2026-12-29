@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         windows.onQueueVisibility = { [weak self] in self?.applyPreferences() }
         applyPreferences()
         model.watcher.start()
+        model.sync.start()
         #if DEBUG
         TestDriver.start()
         #endif
