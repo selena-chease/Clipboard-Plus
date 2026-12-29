@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clipboard Plus: a native clipboard manager for macOS</title>
+<meta name="description" content="Clipboard Plus keeps what you copy, finds it again and pastes it. History, search inside images, boards, a paste queue and encrypted sync for macOS 15 and later.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Clipboard Plus: a native clipboard manager for macOS">
+<meta property="og:description" content="Everything you copy, kept. Search it, sort it onto boards and paste it anywhere.">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0d211d">
+<link rel="icon" type="image/png" href="assets/app-icon.png">
+<style>
+:root{
+  --bg:#0f1915;--raised:#14201c;--text:#eef4ef;--muted:#a9bcb1;--faint:#8ea397;
+  --line:rgba(222,238,228,.14);--accent:#f47b4a;--sage:#dde6df;--ink:#17251f;
+  --display:-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI",Roboto,sans-serif;
+  --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0;min-width:0}
+html{scroll-behavior:smooth;background:var(--bg);color-scheme:dark}
+body{font:17px/1.55 var(--display);color:var(--text);-webkit-font-smoothing:antialiased;overflow-x:clip}
+a{color:inherit;text-underline-offset:3px}
+img{display:block;max-width:100%;height:auto}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.wrap{width:min(1320px,100% - clamp(40px,8vw,112px));margin-inline:auto}
+h1,h2,h3{font-weight:600;line-height:1.05;text-wrap:balance}
+h1{font-size:clamp(46px,7.2vw,108px);letter-spacing:-.045em;line-height:.98}
+h2{font-size:clamp(34px,4.8vw,68px);letter-spacing:-.035em}
+h3{font-size:clamp(22px,2vw,28px);letter-spacing:-.02em;line-height:1.15}
+p{text-wrap:pretty}
+.big{font-size:clamp(18px,1.6vw,22px);color:var(--muted);line-height:1.5;max-width:36em}
+kbd{font:500 .82em var(--mono);padding:2px 6px;border:1px solid var(--line);border-radius:5px;color:var(--text);white-space:nowrap}
+code{font:.9em var(--mono);overflow-wrap:anywhere}
+
+header{position:fixed;inset:0 0 auto;z-index:20;border-bottom:1px solid transparent;transition:background .3s,border-color .3s}
+header.solid{background:rgba(15,25,21,.84);border-color:var(--line);backdrop-filter:saturate(1.4) blur(20px);-webkit-backdrop-filter:saturate(1.4) blur(20px)}
+nav{display:flex;align-items:center;gap:32px;height:64px;font-size:14px}
+nav a{text-decoration:none;color:#c3d2c9;transition:color .2s}
+nav a:hover{color:var(--text)}
+nav .brand{display:flex;align-items:center;gap:10px;margin-right:auto;color:var(--text);font-weight:600;font-size:15px;white-space:nowrap}
+nav .get{color:var(--ink);background:var(--text);padding:6px 14px;border-radius:6px;font-weight:600;white-space:nowrap}
+nav .get:hover{color:var(--ink);background:#cfdcd3}
+@media (max-width:720px){nav .hide{display:none}}
+
+.btn{display:inline-flex;align-items:center;padding:13px 22px;border-radius:8px;font-weight:600;font-size:15px;text-decoration:none;background:var(--accent);color:#24100a;border:1px solid var(--accent);transition:background .2s}
+.btn:hover{background:#ff9366}
+.btn.ghost{background:transparent;color:var(--text);border-color:rgba(255,255,255,.34)}
+.btn.ghost:hover{background:rgba(255,255,255,.09)}
+
+/* Hero: the page is the desktop, and the shelf slides up from its bottom edge like in the app */
+.hero{position:relative;isolation:isolate;min-height:max(100svh,720px);display:flex;flex-direction:column;justify-content:space-between;gap:56px;padding-top:clamp(108px,15vh,170px);padding-bottom:12px;overflow:hidden}
+.sky{position:absolute;z-index:-1;inset:0;background:url(assets/hills.svg) 52% 100%/cover}
+.intro{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:40px;align-items:end}
+.intro .big{color:#d3dfd7}
+.actions{display:flex;flex-wrap:wrap;gap:12px;margin:28px 0 16px}
+.meta{font-size:14px;color:#b9cabf}
+@media (max-width:900px){.intro{grid-template-columns:1fr;gap:24px}}
+.shelf{display:block;width:calc(100% - 24px);max-width:1488px;margin-inline:auto;border-radius:clamp(8px,1vw,14px);box-shadow:0 30px 80px -10px rgba(0,0,0,.7)}
+@media (max-width:700px){.sky{background:#0d211d url(assets/hills.svg) 52% 100%/auto 78% no-repeat}}
+@media (max-width:1000px){.hero .shelf{height:290px;object-fit:cover;object-position:0 0}}
+@media (prefers-reduced-motion:no-preference){.hero .shelf{animation:rise .7s cubic-bezier(.2,.8,.2,1) .15s backwards}@keyframes rise{from{transform:translateY(calc(100% + 12px))}}}
+
+section{scroll-margin-top:64px}#privacy{scroll-margin-top:120px}
+.chapter{padding:clamp(96px,13vw,184px) 0}
+.head{max-width:900px}
+.head .big{margin-top:22px}
+
+/* A small desktop with app windows on it */
+.scene{position:relative;aspect-ratio:1920/1216;overflow:hidden;border-radius:clamp(8px,1vw,14px);background:url(assets/hills.svg) var(--x,55%) 82%/135% auto no-repeat,var(--bg);box-shadow:0 0 0 1px var(--line)}
+.scene img{position:absolute;max-width:none;width:auto;border-radius:1.6% / 7.5%;box-shadow:0 18px 50px -8px rgba(0,0,0,.55)}
+.scene .strip{height:47%;left:2.5%;bottom:4%}
+.scene .strip.small{height:30%}
+.scene .panel{border-radius:5% / 3.6%}
+.scene .window{border-radius:2.4% / 3%}
+
+/* Scrolling tour: text moves, the desktop stays */
+.tour{margin-top:clamp(56px,8vw,96px)}
+.step{padding:48px 0;border-top:1px solid var(--line)}
+.step h3{margin-bottom:14px}
+.step p{color:var(--muted)}
+.step ul{list-style:none;margin-top:24px;font-size:15px}
+.step li{padding:10px 0;border-top:1px solid var(--line);color:#cbd8d0}
+.step .scene{margin-top:32px}
+.pin{display:none}
+@media (min-width:1000px){
+  .js .tour{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:clamp(40px,5vw,80px);align-items:start}
+  .js .step{min-height:82vh;display:flex;flex-direction:column;justify-content:center;border:0;padding:0;opacity:.38;transition:opacity .4s}
+  .js .step.on,.js .step:focus-within{opacity:1}
+  .js .step .scene{display:none}
+  .js .pin{display:block;position:sticky;top:0;height:100vh}
+  .js .pin .scene{position:absolute;top:50%;left:0;width:100%;translate:0 -50%;scale:.97;opacity:0;transition:opacity .5s,scale .7s cubic-bezier(.2,.7,.2,1)}
+  .js .pin .scene.on{opacity:1;scale:1}
+}
+
+/* Sync */
+.sync{background:var(--sage);color:var(--ink);--line:rgba(23,37,31,.18);--accent:#b53a13}
+.sync .big,.sync .specs dd{color:#42554b}
+.seg{display:inline-flex;margin:40px 0 28px;padding:3px;border-radius:9px;background:#c4d2c8}
+.seg[hidden]{display:none}
+.seg button{font:600 15px var(--display);color:#3c4f45;background:none;border:0;border-radius:6px;padding:9px 18px;min-height:44px;cursor:pointer}
+.seg button[aria-selected="true"]{background:#fbfcf9;color:var(--ink)}
+.macs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(16px,2.5vw,36px)}
+.mac{background:#17251f;padding:1.6%;border-radius:clamp(10px,1.4vw,20px)}
+.mac .scene{box-shadow:none;border-radius:clamp(5px,.7vw,10px)}
+.macs p{font-size:15px;color:#42554b;margin-top:12px}
+.sync [role="tabpanel"]+[role="tabpanel"]{margin-top:32px}
+.js .sync [role="tabpanel"]+[role="tabpanel"]{margin-top:0}
+.wide{aspect-ratio:2/1}
+@media (max-width:700px){.macs{grid-template-columns:1fr}.scene.wide{aspect-ratio:1/1;background-size:auto 112%}}
+
+/* Views index */
+.index{display:grid;gap:clamp(32px,5vw,72px);margin-top:64px}
+.list button{font:inherit;text-align:left;color:var(--faint);background:none;border:0;border-top:1px solid var(--line);padding:18px 0;cursor:pointer;transition:color .2s}
+.list button b{display:block;font-size:20px;font-weight:600;letter-spacing:-.015em}
+.list button span{display:none;font-size:15px;color:var(--muted);margin-top:6px}
+.list button:hover{color:var(--text)}
+.list button[aria-selected="true"]{color:var(--text);border-top-color:var(--text)}
+.list button[aria-selected="true"] span{display:block}
+.list{display:none;flex-direction:column}.js .list{display:flex}
+.views figure+figure{margin-top:40px}
+.views figcaption{color:var(--muted);font-size:15px;margin-top:14px}
+.js .views figcaption{display:none}
+.js .views figure+figure{margin-top:0}
+@media (min-width:1000px){.js .index{grid-template-columns:minmax(0,1fr) minmax(0,2fr);align-items:start}}
+
+.specs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));column-gap:56px;margin-top:clamp(64px,8vw,120px)}
+.specs div{border-top:1px solid var(--line);padding:24px 0 36px}
+.specs dt{font-weight:600;margin-bottom:6px}
+.specs dd{color:var(--muted);font-size:15px}
+.sync .specs{margin-bottom:-36px}
+
+.split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);gap:clamp(40px,6vw,96px);align-items:start}
+@media (max-width:900px){.split{grid-template-columns:minmax(0,1fr)}}
+.rows>div{border-top:1px solid var(--line);padding:28px 0}
+.rows h3{font-size:20px;margin-bottom:8px}
+.rows p{color:var(--muted);font-size:16px;max-width:38em}
+.keys{width:100%;border-collapse:collapse;font-size:16px}
+.keys td{border-top:1px solid var(--line);padding:16px 0;vertical-align:top}
+.keys td:first-child{width:11em;white-space:nowrap}
+.keys td+td{color:var(--muted)}
+@media (max-width:480px){.keys td:first-child{width:8.5em}}
+
+.install{background:var(--raised);border-block:1px solid var(--line)}
+.ways{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:clamp(40px,6vw,96px);margin-top:64px}
+.ways h3{margin-bottom:12px}
+.ways p,.ways ol{color:var(--muted);font-size:16px}
+.ways ol{padding-left:20px;margin-top:20px}
+.ways li{margin-bottom:12px;padding-left:4px}
+.ways strong{color:var(--text);font-weight:600}
+.term{margin:24px 0;border:1px solid var(--line);border-radius:10px;background:#0a110e;overflow:hidden}
+.term div{display:flex;justify-content:space-between;align-items:center;min-height:44px;padding:6px 8px 6px 16px;border-bottom:1px solid var(--line);font-size:13px;color:var(--faint)}
+.term button{display:none;font:600 13px var(--display);color:var(--text);background:rgba(255,255,255,.1);border:0;border-radius:5px;padding:7px 14px;cursor:pointer}
+.js .term button{display:block}
+.term pre{padding:18px 16px;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.9 var(--mono)}
+
+.faq details{border-top:1px solid var(--line)}
+.faq summary{display:flex;justify-content:space-between;gap:24px;list-style:none;cursor:pointer;padding:24px 0;font-size:19px;font-weight:600}
+.faq summary::-webkit-details-marker{display:none}
+.faq summary::after{content:"+";font:400 22px/1 var(--mono);color:var(--faint)}
+.faq details[open] summary::after{content:"−"}
+.faq details p{color:var(--muted);padding:0 0 28px;max-width:40em}
+
+.close{text-align:center}
+.close img{margin:0 auto 28px}
+.close .btn{margin-top:36px}
+footer{border-top:1px solid var(--line);padding:40px 0 64px;font-size:13px;color:var(--faint)}
+footer p{max-width:60em}
+
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition:none!important}}
+</style>
+</head>
+<body>
+
+<header>
+  <nav class="wrap" aria-label="Main">
+    <a class="brand" href="#top"><img src="assets/app-icon.png" alt="" width="26" height="26">Clipboard Plus</a>
+    <a class="hide" href="#tour">Tour</a>
+    <a class="hide" href="#sync">Sync</a>
+    <a class="hide" href="#views">Views</a>
+    <a class="hide" href="#privacy">Privacy</a>
+    <a class="get" href="#install">Get it</a>
+  </nav>
+</header>
+
+<main id="top">
+
+<div class="hero">
+  <div class="sky" aria-hidden="true"></div>
+  <div class="wrap intro">
+    <h1>Everything you copy, kept.</h1>
+    <div>
+      <p class="big">Clipboard Plus remembers what you copy on your Mac. Press <kbd>⇧⌘V</kbd> in any app, pick a clip, and it pastes.</p>
+      <div class="actions">
+        <a class="btn" href="#install">Get Clipboard Plus</a>
+        <a class="btn ghost" href="#tour">Take the tour</a>
+      </div>
+      <p class="meta">Version 1.0 for macOS 15 and later</p>
+    </div>
+  </div>
+  <img class="shelf" src="assets/history.png" width="2976" height="640" alt="The Clipboard Plus shelf along the bottom of the screen: lists and boards on the left, then a message, a poster, a web page, a color and a checklist as cards">
+</div>
+
+<section id="tour" class="chapter">
+  <div class="wrap">
+    <div class="head">
+      <h2>Copy as usual. Paste anything from before.</h2>
+      <p class="big">Text with its formatting, links, images, files and colors all land on one shelf, newest first.</p>
+    </div>
+    <div class="tour">
+      <div>
+        <article class="step">
+          <h3>Paste without leaving your app</h3>
+          <p>The shelf opens over your work. The app you were in keeps its place and gets the paste.</p>
+          <ul>
+            <li>Move with <kbd>←</kbd> <kbd>→</kbd>, add <kbd>⇧</kbd> to pick several</li>
+            <li><kbd>↩</kbd> pastes, <kbd>⇧↩</kbd> pastes plain text</li>
+            <li><kbd>⌘1</kbd> to <kbd>⌘9</kbd> paste a numbered clip at once</li>
+            <li>Or drag a clip to where you need it</li>
+          </ul>
+          <div class="scene"><img class="strip" loading="lazy" src="assets/select.png" width="2976" height="640" alt="Three clips selected on the shelf: a message, a poster and a web page"></div>
+        </article>
+        <article class="step">
+          <h3>Search finds words inside images</h3>
+          <p>Open the shelf and start typing. Screenshots and posters turn up by the text in them.</p>
+          <ul>
+            <li>Images are read on your Mac</li>
+            <li>Accents don't matter: <em>kavezo</em> finds <em>kávézó</em></li>
+            <li>Filter by kind, app, board, date or Mac</li>
+          </ul>
+          <div class="scene" style="--x:20%"><img loading="lazy" style="width:62%;left:19%;top:17%;border-radius:2%/18%" src="assets/search-field.png" width="780" height="84" alt="The word harbor typed in the search field"><img class="strip" loading="lazy" src="assets/search.png" width="2976" height="640" alt="Four results for harbor, including a poster that has the word in its picture"></div>
+        </article>
+        <article class="step">
+          <h3>Keep what you reuse on boards</h3>
+          <p>Addresses, stock replies, brand colors. Drag a clip onto a board and it stays.</p>
+          <ul>
+            <li>Board clips stay when old history is cleared</li>
+            <li>Name, color and order boards and clips your way</li>
+            <li>Lock a board with Touch ID or your password</li>
+            <li>Export a board to a file, or import one</li>
+          </ul>
+          <div class="scene" style="--x:80%"><img class="strip" loading="lazy" src="assets/board.png" width="2976" height="640" alt="A board named Harbor launch with a poster, checklist, web page and PDF"></div>
+        </article>
+        <article class="step">
+          <h3>Copy five things, paste five things</h3>
+          <p>Fill in a form without going back and forth. The queue hands out your copies in order.</p>
+          <ul>
+            <li>Start it with <kbd>⇧⌘C</kbd>, then copy as usual</li>
+            <li>Each <kbd>⌘V</kbd> pastes the next one</li>
+            <li>Reorder, reverse or undo a step</li>
+            <li><kbd>⌃⌥⌘V</kbd> pastes the whole queue</li>
+          </ul>
+          <div class="scene" style="--x:45%"><img class="panel" loading="lazy" style="height:84%;right:8%;bottom:-3%" src="assets/queue.png" width="560" height="592" alt="The queue panel with five clips, the first one marked as next"></div>
+        </article>
+        <article class="step">
+          <h3>Look closer with Space</h3>
+          <p>See the whole image, text, page or file before you decide.</p>
+          <ul>
+            <li>Take the text out of an image</li>
+            <li>Read a color as hex, RGB or HSB</li>
+            <li>Open the link or the file from there</li>
+          </ul>
+          <div class="scene" style="--x:30%"><img class="window" loading="lazy" style="height:84%;left:12%;top:8%" src="assets/preview.png" width="1440" height="1020" alt="Preview of a coffee shop poster with buttons to show its text, edit, rename or add it to a board"></div>
+        </article>
+        <article class="step">
+          <h3>Fix it before you paste it</h3>
+          <p>Press <kbd>⌘E</kbd> and change the clip itself. No detour through another app.</p>
+          <ul>
+            <li>Edit text and keep its formatting</li>
+            <li>Rotate images and adjust colors</li>
+            <li>Write a new clip from scratch with <kbd>⌘N</kbd></li>
+          </ul>
+          <div class="scene" style="--x:90%"><img class="window" loading="lazy" style="height:78%;left:19%;top:11%" src="assets/editor.png" width="1120" height="904" alt="Editing a formatted checklist clip"></div>
+        </article>
+      </div>
+      <div class="pin" aria-hidden="true"></div>
+    </div>
+  </div>
+</section>
+
+<section id="sync" class="chapter sync">
+  <div class="wrap">
+    <div class="head">
+      <h2>The same clips on every Mac.</h2>
+      <p class="big">History and boards sync through an encrypted folder in your iCloud Drive. There is no account to create.</p>
+    </div>
+    <div data-tabs>
+      <div class="seg" role="tablist" aria-label="Kinds of sync" hidden>
+        <button role="tab" id="t-macs" aria-controls="p-macs">Your Macs</button>
+        <button role="tab" id="t-shared" aria-controls="p-shared">Shared boards</button>
+      </div>
+      <div role="tabpanel" id="p-macs" aria-labelledby="t-macs">
+        <div class="macs">
+          <div><div class="mac"><div class="scene"><img class="strip" loading="lazy" src="assets/history.png" width="2976" height="640" alt="History on one Mac, in the light appearance"></div></div><p>Turn on sync on the first Mac and note its code.</p></div>
+          <div><div class="mac"><div class="scene"><img class="strip" loading="lazy" src="assets/dark.png" width="2976" height="640" alt="The same history on a second Mac, in the dark appearance"></div></div><p>Pick the same folder on the next one and enter the code.</p></div>
+        </div>
+      </div>
+      <div role="tabpanel" id="p-shared" aria-labelledby="t-shared">
+        <div class="scene wide"><img class="strip" loading="lazy" src="assets/shared.png" width="2976" height="640" alt="A shared board, marked with a people symbol"><img class="window" loading="lazy" style="height:74%;right:5%;top:6%" src="assets/invite.png" width="960" height="944" alt="Invitation window: share the folder, then send the code"></div>
+      </div>
+    </div>
+    <dl class="specs">
+      <div><dt>Encrypted before it leaves</dt><dd>Clips are locked with your code, which stays in the Mac's keychain. Without it, nobody can read the folder.</dd></div>
+      <div><dt>A folder per shared board</dt><dd>Right-click a board and choose Share. People see that board and nothing else from your history.</dd></div>
+      <div><dt>View or change</dt><dd>You decide in Finder who can edit the shared folder. The board follows that setting.</dd></div>
+    </dl>
+  </div>
+</section>
+
+<section id="views" class="chapter">
+  <div class="wrap">
+    <div class="head">
+      <h2>As big or small as you like.</h2>
+      <p class="big">Drag the top edge to resize the shelf. It follows the look of your Mac.</p>
+    </div>
+    <div class="index" data-tabs>
+      <div class="list" role="tablist" aria-label="Views" aria-orientation="vertical">
+        <button role="tab" id="t-small" aria-controls="p-small"><b>Compact</b><span>Make the shelf short and the cards shrink to their content, so more fit in a row.</span></button>
+        <button role="tab" id="t-filter" aria-controls="p-filter"><b>Filters</b><span>Press ⌘F twice for a row of filters: kind, date, board, Mac and the app you copied from.</span></button>
+        <button role="tab" id="t-dark" aria-controls="p-dark"><b>Dark</b><span>Pine at night, sage by day. Color clips show the color itself, with the name you gave it.</span></button>
+      </div>
+      <div class="views">
+        <figure role="tabpanel" id="p-small" aria-labelledby="t-small"><div class="scene"><img class="strip small" loading="lazy" src="assets/compact.png" width="2976" height="380" alt="The shelf at its compact height with small cards"></div><figcaption>Compact: a short shelf with more clips in a row.</figcaption></figure>
+        <figure role="tabpanel" id="p-filter" aria-labelledby="t-filter"><div class="scene" style="--x:20%"><img class="strip" loading="lazy" src="assets/filters.png" width="2976" height="640" alt="The shelf with a row of filters above the clips"></div><figcaption>Filters: kind, date, board, Mac and app.</figcaption></figure>
+        <figure role="tabpanel" id="p-dark" aria-labelledby="t-dark"><div class="scene" style="--x:80%"><img class="strip" loading="lazy" src="assets/dark-board.png" width="2976" height="640" alt="A board of brand colors in the dark appearance"></div><figcaption>Dark: a board of brand colors.</figcaption></figure>
+      </div>
+    </div>
+
+    <dl class="specs">
+      <div><dt>Suggested</dt><dd>A list of clips you are likely to want in the app you're using, worked out on your Mac. Turn it off if you don't need it.</dd></div>
+      <div><dt>Images as files</dt><dd>Paste a copied image as an image file where an app or upload form wants one.</dd></div>
+      <div><dt>Pause</dt><dd>Stop saving copies for five minutes, an hour or until you resume. <kbd>⌘T</kbd> on the shelf does it too.</dd></div>
+      <div><dt>Shortcuts</dt><dd>Find clips, save text to a board, open the shelf or pause it from the Shortcuts app.</dd></div>
+      <div><dt>AI tools</dt><dd>Let an AI tool on your Mac search and add clips through MCP. It is off until you turn it on, and locked boards stay hidden.</dd></div>
+      <div><dt>Link previews</dt><dd>Show a title and picture for copied links. This contacts the website, so it is off by default.</dd></div>
+    </dl>
+  </div>
+</section>
+
+<section id="privacy" class="chapter" style="padding-top:0">
+  <div class="wrap split">
+    <div>
+      <h2>Your clips stay yours.</h2>
+      <p class="big" style="margin-top:22px">No account, no tracking. Clips leave your Mac only if you turn on sync, share a board or connect an AI tool.</p>
+    </div>
+    <div class="rows">
+      <div><h3>Skips passwords</h3><p>Anything an app marks as confidential is not saved. Most password managers mark what you copy from them.</p></div>
+      <div><h3>Ignores the apps you choose</h3><p>Passwords and Keychain Access are on the list from the start. Add any other app in Settings.</p></div>
+      <div><h3>Locks boards</h3><p>A locked board needs Touch ID or your password. It locks again when your Mac sleeps, or three minutes after you close the shelf.</p></div>
+      <div><h3>Forgets on time</h3><p>Keep history for a day, a week, a month, a year or for good. Older clips are deleted by themselves.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="keys" class="chapter" style="padding-top:0">
+  <div class="wrap split">
+    <h2 id="keys">Hands on the keyboard.</h2>
+    <table class="keys">
+      <tbody>
+        <tr><td><kbd>⇧⌘V</kbd></td><td>Open or close the shelf</td></tr>
+        <tr><td><kbd>⇧⌘C</kbd></td><td>Start or close the queue</td></tr>
+        <tr><td><kbd>⌃⌥⌘V</kbd></td><td>Paste the whole queue</td></tr>
+        <tr><td><kbd>⌘1</kbd> to <kbd>⌘9</kbd></td><td>Paste a numbered clip</td></tr>
+        <tr><td><kbd>⇧↩</kbd></td><td>Paste as plain text</td></tr>
+        <tr><td><kbd>⌘←</kbd> <kbd>⌘→</kbd></td><td>Previous or next list</td></tr>
+        <tr><td><kbd>Space</kbd></td><td>Preview</td></tr>
+        <tr><td><kbd>⌘E</kbd></td><td>Edit the clip</td></tr>
+        <tr><td><kbd>⌘R</kbd></td><td>Give it a name</td></tr>
+        <tr><td><kbd>⌘Z</kbd></td><td>Bring back a deleted clip</td></tr>
+        <tr><td><kbd>⇧⌘N</kbd></td><td>New board</td></tr>
+        <tr><td><kbd>⇧⌘L</kbd></td><td>Lock your boards now</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section id="install" class="chapter install">
+  <div class="wrap">
+    <div class="head">
+      <h2>Get Clipboard Plus.</h2>
+      <p class="big">Build it from its source. There is no ready-made download yet.</p>
+    </div>
+    <div class="ways">
+      <div>
+        <h3>Build version 1.0</h3>
+        <p>You need macOS 15 or later and a current version of Xcode. Run this in the project folder.</p>
+        <div class="term">
+          <div><span>Terminal</span><button type="button" id="copy" aria-live="polite">Copy</button></div>
+          <pre><code id="cmd">./build.sh
+open "Clipboard Plus.app"</code></pre>
+        </div>
+        <p>To keep it, move the app to your Applications folder.</p>
+      </div>
+      <div>
+        <h3>The first minute</h3>
+        <ol>
+          <li><strong>Allow direct paste.</strong> macOS asks for this under Privacy &amp; Security, Accessibility. Without it, clips are copied and you press <kbd>⌘V</kbd> yourself.</li>
+          <li><strong>Copy a few things</strong> in any app.</li>
+          <li><strong>Press <kbd>⇧⌘V</kbd></strong> and pick one with <kbd>↩</kbd>.</li>
+        </ol>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="faq" class="chapter">
+  <div class="wrap split">
+    <h2>Questions.</h2>
+    <div class="faq">
+      <details><summary>Does it change how copy and paste work?</summary><p>No. <kbd>⌘C</kbd> and <kbd>⌘V</kbd> work as before. The one exception is an open queue, where each <kbd>⌘V</kbd> moves on to the next clip.</p></details>
+      <details><summary>Is my history encrypted?</summary><p>In the sync folder, yes. On your Mac it is a regular file in your Library folder, so use FileVault to protect the disk. Locking a board hides it in the app and from AI tools, but does not encrypt that file.</p></details>
+      <details><summary>Do copied files sync too?</summary><p>Only their location. The file itself stays where it is, so a copied file opens on another Mac only if it is in the same place there.</p></details>
+      <details><summary>What if I lose the sync code?</summary><p>Any Mac that still syncs can show it under Settings, Sync. If every Mac has lost it, the folder can't be read. The clips on your Macs are not affected.</p></details>
+      <details><summary>Is there an iPhone app?</summary><p>No, Clipboard Plus is only for the Mac.</p></details>
+      <details><summary>Is the app signed by Apple?</summary><p>A copy you build yourself is signed on your own Mac and not notarized by Apple. After a rebuild, macOS asks you to allow direct paste again.</p></details>
+    </div>
+  </div>
+</section>
+
+<div class="chapter close" style="padding-top:0">
+  <div class="wrap">
+    <img src="assets/app-icon.png" alt="" width="96" height="96">
+    <h2>Never lose a copy again.</h2>
+    <a class="btn" href="#install">Get Clipboard Plus</a>
+  </div>
+</div>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>Clipboard Plus is an independent project, not affiliated with or endorsed by Apple. Mac, macOS, Finder, iCloud, iPhone and Touch ID are trademarks of Apple Inc. The screenshots are of the app itself, with made-up sample clips.</p>
+  </div>
+</footer>
+
+<script>
+(() => {
+  document.documentElement.classList.add('js');
+  const $$ = (s, root = document) => [...root.querySelectorAll(s)];
+
+  // Header turns solid once scrolled.
+  const header = document.querySelector('header');
+  const onScroll = () => header.classList.toggle('solid', scrollY > 20);
+  addEventListener('scroll', onScroll, { passive: true });
+  onScroll();
+
+  // Tour: copy each step's desktop into the pinned column and follow the scroll.
+  const steps = $$('.step'), pin = document.querySelector('.pin');
+  const frames = steps.map(step => {
+    const scene = step.querySelector('.scene').cloneNode(true);
+    $$('img', scene).forEach(img => img.alt = '');
+    pin.append(scene);
+    return scene;
+  });
+  const show = i => steps.forEach((step, n) => {
+    step.classList.toggle('on', n === i);
+    frames[n].classList.toggle('on', n === i);
+  });
+  show(0);
+  const watch = new IntersectionObserver(
+    entries => entries.forEach(e => e.isIntersecting && show(steps.indexOf(e.target))),
+    { rootMargin: '-50% 0px -50% 0px' });
+  steps.forEach(step => watch.observe(step));
+
+  // Tabs, with arrow-key support.
+  $$('[data-tabs]').forEach(group => {
+    const tabs = $$('[role="tab"]', group);
+    const select = i => tabs.forEach((tab, n) => {
+      tab.setAttribute('aria-selected', n === i);
+      tab.tabIndex = n === i ? 0 : -1;
+      document.getElementById(tab.getAttribute('aria-controls')).hidden = n !== i;
+    });
+    tabs.forEach((tab, i) => {
+      tab.addEventListener('click', () => select(i));
+      tab.addEventListener('keydown', e => {
+        const move = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+        if (!move) return;
+        e.preventDefault();
+        const next = (i + move + tabs.length) % tabs.length;
+        select(next);
+        tabs[next].focus();
+      });
+    });
+    group.querySelector('[role="tablist"]').hidden = false;
+    select(0);
+  });
+
+  const copy = document.getElementById('copy');
+  copy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(document.getElementById('cmd').textContent);
+      copy.textContent = 'Copied';
+    } catch {
+      copy.textContent = 'Select and copy';
+    }
+    setTimeout(() => copy.textContent = 'Copy', 2000);
+  });
+})();
+</script>
+</body>
+</html>
