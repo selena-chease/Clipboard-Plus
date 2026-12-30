@@ -15,13 +15,13 @@ open "Clipboard Plus.app"
 from the asset catalog, adds `Resources/Info.plist`, signs the app ad-hoc in a clean staging directory and
 copies `Clipboard Plus.app` into the project root. The version number is in `Resources/Info.plist`.
 
-To debug, open `ClipboardPlus.xcodeproj` and run it from there. Run the core tests with `./Scripts/test_core.sh`.
+Run the core tests with `./Scripts/test_core.sh`.
 
 On GitHub, every push to `main` builds the app and keeps it as a zip for 14 days, and every tag runs the tests.
 
 The app is signed for local use only. macOS ties the direct paste permission to the signature, so you must
-grant it again after each rebuild. macOS may also ask before the app reads its sync code. To avoid both, build
-in Xcode with your own team under Signing & Capabilities. Giving the app to other people needs a Developer ID
+grant it again after each rebuild. macOS may also ask before the app reads its sync code. To avoid both, sign
+with your own certificate: `SIGN_IDENTITY="Apple Development: …" ./build.sh`. Giving the app to other people needs a Developer ID
 signature and notarization.
 
 ## Shortcuts

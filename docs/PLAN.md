@@ -17,7 +17,7 @@ name, icon, layout, colors, vocabulary and wording.
 | Part | Where | Notes |
 |---|---|---|
 | Core library | `Core/` (Swift package, unit tested) | models, SQLite store, search, classifier, pasteboard read/write, queue, MCP server |
-| App | `App/`, built by `build.sh`; `ClipboardPlus.xcodeproj` for debugging | AppKit panels hosting SwiftUI, no third-party code |
+| App | `App/`, built by `build.sh` | AppKit panels hosting SwiftUI, no third-party code |
 
 - One SQLite file. Every pasteboard representation is stored, so formatting survives.
 - A clip has at most one board and an `inHistory` flag. Retention clears the flag or deletes the

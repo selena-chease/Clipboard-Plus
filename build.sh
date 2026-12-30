@@ -1,4 +1,8 @@
 #!/bin/bash
+# Builds Clipboard Plus.app into the project root.
+#
+# Optional environment variable:
+#   SIGN_IDENTITY  Code signing identity (default: "-", ad-hoc)
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -11,6 +15,7 @@ MACOS_DIR="${CONTENTS_DIR}/MacOS"
 RESOURCES_DIR="${CONTENTS_DIR}/Resources"
 ICONSET_DIR="${STAGE_DIR}/AppIcon.iconset"
 APP_ICONS="${SCRIPT_DIR}/App/Assets.xcassets/AppIcon.appiconset"
+SIGN_IDENTITY="${SIGN_IDENTITY:--}"
 TARGET="$(uname -m)-apple-macosx15.0"
 
 trap 'rm -rf "${STAGE_DIR}"' EXIT
@@ -86,9 +91,9 @@ iconutil -c icns "${ICONSET_DIR}" -o "${RESOURCES_DIR}/AppIcon.icns"
 # 5. Copy Info.plist
 cp "${SCRIPT_DIR}/Resources/Info.plist" "${CONTENTS_DIR}/Info.plist"
 
-# 6. Strip extended attributes and ad-hoc sign in clean staging dir (avoids external-drive xattr issues)
+# 6. Strip extended attributes and sign in clean staging dir (avoids external-drive xattr issues)
 xattr -cr "${STAGE_APP}"
-codesign --force --deep --options runtime --sign - "${STAGE_APP}"
+codesign --force --deep --options runtime --sign "${SIGN_IDENTITY}" "${STAGE_APP}"
 codesign --verify --deep --strict "${STAGE_APP}"
 
 # 7. Copy signed bundle into project directory
