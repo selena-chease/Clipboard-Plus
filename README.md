@@ -156,6 +156,10 @@ Found a problem or have an idea? [Open an issue](https://github.com/selena-cheas
 | [Finder Plus](https://selena-chease.github.io/Finder-Plus/) | A file manager with tabs, panes and disk cleanup |
 | [AirPlay Plus](https://selena-chease.github.io/AirPlay-Plus/) | Streams almost any video to your Apple TV |
 
+## License
+
+Development and testing are free; personal and commercial use needs a purchased license. See [LICENSE.md](LICENSE.md).
+
 ---
 
 Clipboard Plus is an independent project, not affiliated with or endorsed by Apple.
