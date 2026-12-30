@@ -100,7 +100,7 @@ Then move Clipboard Plus to your Applications folder. For direct paste, allow it
 | ⌘↑ ⌘↓ | First, last clip |
 | ⌘← ⌘→ | Previous, next list |
 | ↩, ⇧↩ | Paste, paste as plain text |
-| ⌘1 to ⌘9 (with ⇧ for plain text) | Quick paste |
+| ⌘1 to ⌘9 (with ⇧ for plain text) | Quick paste; hold ⌘ to see the numbers |
 | Space | Preview |
 | Type, or ⌘F | Search; ⌘F again shows filters |
 | ⌘G | Show a search result in its own list |

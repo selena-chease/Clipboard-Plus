@@ -57,9 +57,10 @@ nav .get:hover{color:var(--ink);background:#cfdcd3}
 .actions{display:flex;flex-wrap:wrap;gap:12px;margin:28px 0 16px}
 .meta{font-size:14px;color:#b9cabf}
 @media (max-width:900px){.intro{grid-template-columns:1fr;gap:24px}}
-.shelf{display:block;width:calc(100% - 24px);max-width:1488px;margin-inline:auto;border-radius:clamp(8px,1vw,14px);box-shadow:0 30px 80px -10px rgba(0,0,0,.7)}
+.shelf{display:block;width:calc(100% - 24px);max-width:1488px;height:auto;margin-inline:auto;border-radius:1.67% / 7.5%;box-shadow:0 30px 80px -10px rgba(0,0,0,.7)}
 @media (max-width:700px){.sky{background:#0d211d url(assets/hills.svg) 52% 100%/auto 78% no-repeat}}
-@media (max-width:1000px){.hero .shelf{height:290px;object-fit:cover;object-position:0 0}}
+@media (max-width:1000px){.hero .shelf{border-radius:2.47% / 7.5%}}
+@media (max-width:700px){.hero .shelf{height:270px;object-fit:cover;object-position:0 0;border-radius:20px}}
 @media (prefers-reduced-motion:no-preference){.hero .shelf{animation:rise .7s cubic-bezier(.2,.8,.2,1) .15s backwards}@keyframes rise{from{transform:translateY(calc(100% + 12px))}}}
 
 section{scroll-margin-top:64px}#privacy{scroll-margin-top:120px}
@@ -70,9 +71,10 @@ section{scroll-margin-top:64px}#privacy{scroll-margin-top:120px}
 /* A small desktop with app windows on it */
 .scene{position:relative;aspect-ratio:1920/1216;overflow:hidden;border-radius:clamp(8px,1vw,14px);background:url(assets/hills.svg) var(--x,55%) 82%/135% auto no-repeat,var(--bg);box-shadow:0 0 0 1px var(--line)}
 .scene img{position:absolute;max-width:none;width:auto;border-radius:1.6% / 7.5%;box-shadow:0 18px 50px -8px rgba(0,0,0,.55)}
-.scene .strip{height:47%;left:2.5%;bottom:4%}
-.scene .strip.small{height:30%}
-.scene .panel{border-radius:5% / 3.6%}
+.scene .strip{width:95%;height:auto;left:2.5%;bottom:4%;border-radius:2.47% / 7.5%}
+.scene .strip.small{border-radius:2.47% / 13.2%}
+.scene.wide .strip{width:72%}
+.scene .panel{border-radius:6.4% / 6.1%}
 .scene .window{border-radius:2.4% / 3%}
 
 /* Scrolling tour: text moves, the desktop stays */
@@ -108,7 +110,7 @@ section{scroll-margin-top:64px}#privacy{scroll-margin-top:120px}
 .sync [role="tabpanel"]+[role="tabpanel"]{margin-top:32px}
 .js .sync [role="tabpanel"]+[role="tabpanel"]{margin-top:0}
 .wide{aspect-ratio:2/1}
-@media (max-width:700px){.macs{grid-template-columns:1fr}.scene.wide{aspect-ratio:1/1;background-size:auto 112%}}
+@media (max-width:700px){.macs{grid-template-columns:1fr}.scene.wide{aspect-ratio:1/1;background-size:auto 112%}.scene.wide .strip{width:95%}.scene.wide .window{height:57%!important}}
 
 /* Views index */
 .index{display:grid;gap:clamp(32px,5vw,72px);margin-top:64px}
@@ -218,7 +220,10 @@ footer p{max-width:60em}
       <p class="meta">Version 1.0 for macOS 15 and later</p>
     </div>
   </div>
-  <img class="shelf" src="assets/history.png" width="2976" height="640" alt="The Clipboard Plus shelf along the bottom of the screen: lists and boards on the left, then a message, a poster, a web page, a color and a checklist as cards">
+  <picture>
+    <source media="(max-width:1000px)" srcset="assets/mac-light.png" width="2024" height="664">
+    <img class="shelf" src="assets/history.png" width="2988" height="664" alt="The Clipboard Plus shelf along the bottom of the screen: search and boards along the top, then a message, a poster, a web page, a color and a checklist as cards">
+  </picture>
 </div>
 
 <section id="tour" class="chapter">
@@ -235,10 +240,10 @@ footer p{max-width:60em}
           <ul>
             <li>Move with <kbd>←</kbd> <kbd>→</kbd>, add <kbd>⇧</kbd> to pick several</li>
             <li><kbd>↩</kbd> pastes, <kbd>⇧↩</kbd> pastes plain text</li>
-            <li><kbd>⌘1</kbd> to <kbd>⌘9</kbd> paste a numbered clip at once</li>
+            <li><kbd>⌘1</kbd> to <kbd>⌘9</kbd> paste a clip at once; hold <kbd>⌘</kbd> to see the numbers</li>
             <li>Or drag a clip to where you need it</li>
           </ul>
-          <div class="scene"><img class="strip" loading="lazy" src="assets/select.png" width="2976" height="640" alt="Three clips selected on the shelf: a message, a poster and a web page"></div>
+          <div class="scene"><img class="strip" loading="lazy" src="assets/select.png" width="2024" height="664" alt="Three clips selected on the shelf: a message, a poster and a web page"></div>
         </article>
         <article class="step">
           <h3>Search finds words inside images</h3>
@@ -248,7 +253,7 @@ footer p{max-width:60em}
             <li>Accents don't matter: <em>kavezo</em> finds <em>kávézó</em></li>
             <li>Filter by kind, app, board, date or Mac</li>
           </ul>
-          <div class="scene" style="--x:20%"><img loading="lazy" style="width:62%;left:19%;top:17%;border-radius:2%/18%" src="assets/search-field.png" width="780" height="84" alt="The word harbor typed in the search field"><img class="strip" loading="lazy" src="assets/search.png" width="2976" height="640" alt="Four results for harbor, including a poster that has the word in its picture"></div>
+          <div class="scene" style="--x:20%"><img class="strip" loading="lazy" src="assets/search.png" width="2024" height="664" alt="Four results for the word harbor, including a poster that has the word in its picture"></div>
         </article>
         <article class="step">
           <h3>Keep what you reuse on boards</h3>
@@ -259,7 +264,7 @@ footer p{max-width:60em}
             <li>Lock a board with Touch ID or your password</li>
             <li>Export a board to a file, or import one</li>
           </ul>
-          <div class="scene" style="--x:80%"><img class="strip" loading="lazy" src="assets/board.png" width="2976" height="640" alt="A board named Harbor launch with a poster, checklist, web page and PDF"></div>
+          <div class="scene" style="--x:80%"><img class="strip" loading="lazy" src="assets/board.png" width="2024" height="664" alt="A board named Harbor launch with a poster, checklist, web page and PDF"></div>
         </article>
         <article class="step">
           <h3>Copy five things, paste five things</h3>
@@ -280,7 +285,7 @@ footer p{max-width:60em}
             <li>Read a color as hex, RGB or HSB</li>
             <li>Open the link or the file from there</li>
           </ul>
-          <div class="scene" style="--x:30%"><img class="window" loading="lazy" style="height:84%;left:12%;top:8%" src="assets/preview.png" width="1440" height="1020" alt="Preview of a coffee shop poster with buttons to show its text, edit, rename or add it to a board"></div>
+          <div class="scene" style="--x:30%"><img class="window" loading="lazy" style="height:84%;left:12%;top:8%" src="assets/preview.png" width="1440" height="1002" alt="Preview of a coffee shop poster with buttons to show its text, edit, rename or add it to a board"></div>
         </article>
         <article class="step">
           <h3>Fix it before you paste it</h3>
@@ -311,12 +316,12 @@ footer p{max-width:60em}
       </div>
       <div role="tabpanel" id="p-macs" aria-labelledby="t-macs">
         <div class="macs">
-          <div><div class="mac"><div class="scene"><img class="strip" loading="lazy" src="assets/history.png" width="2976" height="640" alt="History on one Mac, in the light appearance"></div></div><p>Turn on sync on the first Mac and note its code.</p></div>
-          <div><div class="mac"><div class="scene"><img class="strip" loading="lazy" src="assets/dark.png" width="2976" height="640" alt="The same history on a second Mac, in the dark appearance"></div></div><p>Pick the same folder on the next one and enter the code.</p></div>
+          <div><div class="mac"><div class="scene"><img class="strip" loading="lazy" src="assets/mac-light.png" width="2024" height="664" alt="History on one Mac, in the light appearance"></div></div><p>Turn on sync on the first Mac and note its code.</p></div>
+          <div><div class="mac"><div class="scene"><img class="strip" loading="lazy" src="assets/dark.png" width="2024" height="664" alt="The same history on a second Mac, in the dark appearance"></div></div><p>Pick the same folder on the next one and enter the code.</p></div>
         </div>
       </div>
       <div role="tabpanel" id="p-shared" aria-labelledby="t-shared">
-        <div class="scene wide"><img class="strip" loading="lazy" src="assets/shared.png" width="2976" height="640" alt="A shared board, marked with a people symbol"><img class="window" loading="lazy" style="height:74%;right:5%;top:6%" src="assets/invite.png" width="960" height="944" alt="Invitation window: share the folder, then send the code"></div>
+        <div class="scene wide"><img class="strip" loading="lazy" src="assets/shared.png" width="2024" height="664" alt="A shared board, marked with a double dot"><img class="window" loading="lazy" style="height:74%;right:5%;top:6%" src="assets/invite.png" width="960" height="944" alt="Invitation window: share the folder, then send the code"></div>
       </div>
     </div>
     <dl class="specs">
@@ -337,17 +342,17 @@ footer p{max-width:60em}
       <div class="list" role="tablist" aria-label="Views" aria-orientation="vertical">
         <button role="tab" id="t-small" aria-controls="p-small"><b>Compact</b><span>Make the shelf short and the cards shrink to their content, so more fit in a row.</span></button>
         <button role="tab" id="t-filter" aria-controls="p-filter"><b>Filters</b><span>Press ⌘F twice for a row of filters: kind, date, board, Mac and the app you copied from.</span></button>
-        <button role="tab" id="t-dark" aria-controls="p-dark"><b>Dark</b><span>Pine at night, sage by day. Color clips show the color itself, with the name you gave it.</span></button>
+        <button role="tab" id="t-dark" aria-controls="p-dark"><b>Dark</b><span>The glass follows the look of your Mac. Color clips show the color itself, with the name you gave it.</span></button>
       </div>
       <div class="views">
-        <figure role="tabpanel" id="p-small" aria-labelledby="t-small"><div class="scene"><img class="strip small" loading="lazy" src="assets/compact.png" width="2976" height="380" alt="The shelf at its compact height with small cards"></div><figcaption>Compact: a short shelf with more clips in a row.</figcaption></figure>
-        <figure role="tabpanel" id="p-filter" aria-labelledby="t-filter"><div class="scene" style="--x:20%"><img class="strip" loading="lazy" src="assets/filters.png" width="2976" height="640" alt="The shelf with a row of filters above the clips"></div><figcaption>Filters: kind, date, board, Mac and app.</figcaption></figure>
-        <figure role="tabpanel" id="p-dark" aria-labelledby="t-dark"><div class="scene" style="--x:80%"><img class="strip" loading="lazy" src="assets/dark-board.png" width="2976" height="640" alt="A board of brand colors in the dark appearance"></div><figcaption>Dark: a board of brand colors.</figcaption></figure>
+        <figure role="tabpanel" id="p-small" aria-labelledby="t-small"><div class="scene"><img class="strip small" loading="lazy" src="assets/compact.png" width="2024" height="380" alt="The shelf at its compact height with small cards"></div><figcaption>Compact: a short shelf with more clips in a row.</figcaption></figure>
+        <figure role="tabpanel" id="p-filter" aria-labelledby="t-filter"><div class="scene" style="--x:20%"><img class="strip" loading="lazy" src="assets/filters.png" width="2024" height="664" alt="The shelf with a row of filters above the clips"></div><figcaption>Filters: kind, date, board, Mac and app.</figcaption></figure>
+        <figure role="tabpanel" id="p-dark" aria-labelledby="t-dark"><div class="scene" style="--x:80%"><img class="strip" loading="lazy" src="assets/dark-board.png" width="2024" height="664" alt="A board of brand colors in the dark appearance"></div><figcaption>Dark: a board of brand colors.</figcaption></figure>
       </div>
     </div>
 
     <dl class="specs">
-      <div><dt>Suggested</dt><dd>A list of clips you are likely to want in the app you're using, worked out on your Mac. Turn it off if you don't need it.</dd></div>
+      <div><dt>Suggested</dt><dd>Clips you are likely to want in the app you're using, worked out on your Mac. Open the list from the ••• menu.</dd></div>
       <div><dt>Images as files</dt><dd>Paste a copied image as an image file where an app or upload form wants one.</dd></div>
       <div><dt>Pause</dt><dd>Stop saving copies for five minutes, an hour or until you resume. <kbd>⌘T</kbd> on the shelf does it too.</dd></div>
       <div><dt>Shortcuts</dt><dd>Find clips, save text to a board, open the shelf or pause it from the Shortcuts app.</dd></div>
