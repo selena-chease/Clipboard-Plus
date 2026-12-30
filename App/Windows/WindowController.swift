@@ -50,11 +50,23 @@ final class WindowController: NSObject, NSWindowDelegate {
 
     // MARK: Shelf
 
+    #if DEBUG
+    /// Lets the test driver show the shelf as it looks on a smaller display.
+    var testWidth: CGFloat?
+    /// Lets a test run beside someone who is using the Mac: the shelf then leaves their keyboard and clicks alone.
+    var isQuiet = false
+    #else
+    private let isQuiet = false
+    #endif
+
     private var shelfFrame: NSRect {
         let mouse = NSEvent.mouseLocation
         let screen = isShelfVisible ? shelf.screen : NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) }
-        let area = (screen ?? NSScreen.main ?? NSScreen.screens[0]).visibleFrame
-        return NSRect(x: area.minX + 12, y: area.minY + 12, width: area.width - 24, height: min(model.preferences.shelfHeight, area.height - 24))
+        var area = (screen ?? NSScreen.main ?? NSScreen.screens[0]).visibleFrame
+        #if DEBUG
+        if let testWidth { area.size.width = testWidth }
+        #endif
+        return NSRect(x: area.minX + 9, y: area.minY + 9, width: area.width - 18, height: min(model.preferences.shelfHeight, area.height - 18))
     }
 
     func layoutShelf() {
@@ -69,7 +81,7 @@ final class WindowController: NSObject, NSWindowDelegate {
         isShelfVisible = true
         shelf.setFrame(isMoving ? frame.offsetBy(dx: 0, dy: -24) : frame, display: true)
         shelf.alphaValue = isMoving ? 0 : 1
-        shelf.makeKeyAndOrderFront(nil)
+        if isQuiet { shelf.orderFrontRegardless() } else { shelf.makeKeyAndOrderFront(nil) }
         // AppKit hands focus to the search field; the clips should have it.
         shelf.makeFirstResponder(nil)
         DispatchQueue.main.async { [shelf, model] in
@@ -81,7 +93,7 @@ final class WindowController: NSObject, NSWindowDelegate {
             shelf.animator().alphaValue = 1
             shelf.animator().setFrame(frame, display: true)
         }
-        guard monitors.isEmpty else { return }
+        guard monitors.isEmpty, !isQuiet else { return }
         let keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             let isHandled = MainActor.assumeIsolated {
                 guard let self, event.window === self.shelf || event.window === self.preview else { return false }
@@ -94,13 +106,23 @@ final class WindowController: NSObject, NSWindowDelegate {
         let clicks = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             MainActor.assumeIsolated { self?.model.closeShelf() }
         }
-        monitors = [keys, clicks].compactMap { $0 }
+        let modifiers = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+            MainActor.assumeIsolated {
+                guard let model = self?.model else { return }
+                let quick = NSEvent.ModifierFlags(rawValue: model.preferences.quickPasteModifier)
+                let shows = event.modifierFlags.intersection(.shortcut) == quick
+                if shows != model.showsNumbers { model.showsNumbers = shows }
+            }
+            return event
+        }
+        monitors = [keys, clicks, modifiers].compactMap { $0 }
     }
 
     func hideShelf() {
         monitors.forEach(NSEvent.removeMonitor)
         monitors = []
         isShelfVisible = false
+        model.showsNumbers = false
         shelf.orderOut(nil)
         preview.orderOut(nil)
     }
@@ -114,7 +136,7 @@ final class WindowController: NSObject, NSWindowDelegate {
     }
 
     func focusShelf() {
-        if isShelfVisible { shelf.makeKeyAndOrderFront(nil) }
+        if isShelfVisible, !isQuiet { shelf.makeKeyAndOrderFront(nil) }
     }
 
     func share(_ clips: [Clip]) {

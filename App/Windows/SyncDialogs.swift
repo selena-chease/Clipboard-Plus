@@ -200,7 +200,7 @@ private struct StatusText: View {
 
     var body: some View {
         if let error = status?.error {
-            Text(error).foregroundStyle(Theme.accent)
+            Text(error).foregroundStyle(.red)
         } else if let status, let date = status.lastSync {
             let time = date.formatted(date: .omitted, time: .shortened)
             Text(status.summary.waiting > 0 ? "Waiting for \(status.summary.waiting) to arrive"

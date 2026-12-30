@@ -36,9 +36,9 @@ struct PreviewView: View {
             Theme.line.frame(height: 1)
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .foregroundStyle(Theme.ink).background(Theme.slip)
-        .clipShape(RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.line))
+        .foregroundStyle(Theme.ink).background(Theme.card)
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Theme.line))
         .onAppear { record = try? model.store.records([clip.id]).first }
     }
 

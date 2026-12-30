@@ -99,7 +99,7 @@ final class Preferences {
                                             IgnoredApp(id: "com.apple.keychainaccess", name: "Keychain Access")])
         showsSuggestions = bool("showsSuggestions", true)
         mcpEnabled = bool(Self.mcpKey, false)
-        shelfHeight = d.object(forKey: "shelfHeight") as? Double ?? 320
+        shelfHeight = d.object(forKey: "shelfHeight") as? Double ?? 332
         hasSeenWelcome = bool("hasSeenWelcome", false)
         openShelf = coded("openShelf", .openShelf)
         openQueue = coded("openQueue", .openQueue)

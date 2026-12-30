@@ -19,7 +19,7 @@ struct WelcomeView: View {
                 Text("Clipboard Plus can press ⌘V for you when you pick a clip. macOS asks you to allow this under Privacy & Security, Accessibility. Without it, clips are copied and you press ⌘V yourself.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if isAllowed {
-                    Label("Direct paste is on", systemImage: "checkmark.circle.fill").foregroundStyle(Theme.boardColors[0])
+                    Label("Direct paste is on", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
                 } else {
                     HStack {
                         Button("Ask macOS for permission") { DirectPaste.requestPermission() }

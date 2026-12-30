@@ -4,8 +4,8 @@ import ClipboardCore
 
 /// Lets a test script press keys inside an isolated test run. Not part of release builds.
 /// Post a distributed notification named `TestDriver.name` whose object is one command per line:
-/// `key <code> <characters> [cmd|shift|opt|ctrl…]`, `type <text>`, `height <points>`,
-/// `light`, `dark`, `settings`, `welcome`, `queue`, `paste`, `state`, `sync <path>`, `join <path>`,
+/// `key <code> <characters> [cmd|shift|opt|ctrl…]`, `type <text>`, `height <points>`, `width <points>` or `width all`, `quiet`,
+/// `hold cmd`, `hold none`, `light`, `dark`, `settings`, `welcome`, `queue`, `paste`, `state`, `sync <path>`, `join <path>`,
 /// `share <path>`, `stop`, `code`, `open`, `pin`, `syncsettings`. The name ends in the test run's data folder name.
 @MainActor
 enum TestDriver {
@@ -34,9 +34,19 @@ enum TestDriver {
                 flags.formUnion(["cmd": .command, "shift": .shift, "opt": .option, "ctrl": .control][word] ?? [])
             }
             press(UInt16(words[0]) ?? 0, words[1] == "-" ? "" : words[1], flags)
+        case "hold":
+            let flags: NSEvent.ModifierFlags = rest == "cmd" ? .command : []
+            if let window = NSApp.keyWindow, let event = NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber,
+                                                                          context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 55) {
+                NSApp.postEvent(event, atStart: false)
+            }
         case "type": rest.forEach { press(0xFF, String($0), []) }
         case "height":
-            model.preferences.shelfHeight = Double(rest) ?? 320
+            model.preferences.shelfHeight = Double(rest) ?? 332
+            model.windows?.layoutShelf()
+        case "quiet": model.windows?.isQuiet = true
+        case "width":
+            model.windows?.testWidth = Double(rest).map { CGFloat($0) }
             model.windows?.layoutShelf()
         case "light": NSApp.appearance = NSAppearance(named: .aqua)
         case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
@@ -79,6 +89,13 @@ enum TestDriver {
     }
 
     private static func press(_ code: UInt16, _ characters: String, _ flags: NSEvent.ModifierFlags) {
+        if AppModel.shared.windows?.isQuiet == true {
+            if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
+                                            characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code) {
+                _ = AppModel.shared.handle(event)
+            }
+            return
+        }
         guard let window = NSApp.keyWindow else { return }
         for type in [NSEvent.EventType.keyDown, .keyUp] {
             if let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,

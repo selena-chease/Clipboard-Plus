@@ -45,6 +45,8 @@ final class AppModel {
     @ObservationIgnored private var anchor: UUID?
 
     var renamingClip: UUID?
+    /// True while the quick paste key is held: the cards then show their numbers.
+    var showsNumbers = false
     var renamingBoard: UUID?
     var isPreviewing = false { didSet { windows?.updatePreview() } }
     private(set) var targetApp: NSRunningApplication?
@@ -66,6 +68,7 @@ final class AppModel {
     }
     @ObservationIgnored private var undoSteps: [UndoStep] = []
     @ObservationIgnored private let images = NSCache<NSUUID, NSImage>()
+    @ObservationIgnored let cardDetails = NSCache<NSString, CardDetails>()
 
     private init() {
         do {
@@ -559,7 +562,7 @@ final class AppModel {
 
     func createBoard(with clips: [Clip] = []) {
         attempt {
-            let board = try store.createBoard(name: "New board", color: boards.count % Theme.boardColors.count)
+            let board = try store.createBoard(name: "New board", color: Theme.newBoardColor(after: boards.count))
             if !clips.isEmpty { try store.pin(clips.map(\.id), to: board.id) }
             clearSearch()
             reload()

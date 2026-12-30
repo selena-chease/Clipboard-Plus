@@ -126,7 +126,7 @@ private struct ShortcutSettings: View {
                 ShortcutRow(title: "Open Clipboard Plus", shortcut: $preferences.openShelf)
                 ShortcutRow(title: "Start or close the queue", shortcut: $preferences.openQueue)
                 if let taken = model.windows?.unavailableShortcuts, !taken.isEmpty {
-                    Text("Another app already uses \(taken.joined(separator: " and ")).").foregroundStyle(Theme.accent)
+                    Text("Another app already uses \(taken.joined(separator: " and ")).").foregroundStyle(.orange)
                 }
             } header: { Text("In any app") }
             Section("In the shelf") {

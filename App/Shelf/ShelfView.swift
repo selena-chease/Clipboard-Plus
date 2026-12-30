@@ -7,17 +7,12 @@ struct ShelfView: View {
     var body: some View {
         GeometryReader { proxy in
             let isCompact = proxy.size.height < 230
-            HStack(spacing: 0) {
-                BoardRail(isCompact: isCompact)
-                VStack(spacing: 0) {
-                    ShelfHeader()
-                    if model.showsFilters { FilterBar() }
-                    ClipRow(isCompact: isCompact)
-                }
+            VStack(spacing: 0) {
+                TopBar(isCompact: isCompact)
+                if model.showsFilters { FilterBar() }
+                ClipRow(isCompact: isCompact)
             }
-            .background(Theme.shelf)
-            .clipShape(RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.line))
+            .glassPanel(radius: Theme.shelfRadius)
             .overlay(alignment: .top) { ResizeHandle() }
             .overlay(alignment: .bottom) {
                 if let notice = model.notice {
@@ -47,56 +42,30 @@ private struct ResizeHandle: View {
     }
 }
 
-private struct ShelfHeader: View {
+private struct TopBar: View {
+    let isCompact: Bool
     @Environment(AppModel.self) private var model
     @FocusState private var isFocused: Bool
 
+    private var showsField: Bool { model.isSearchFocused || model.isSearching || model.showsFilters }
+    private var needsPermission: Bool { model.preferences.pastesToActiveApp && !DirectPaste.isAllowed }
+
     var body: some View {
-        @Bindable var model = model
-        HStack(spacing: 10) {
-            Text(title).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
-            if model.preferences.pastesToActiveApp, !DirectPaste.isAllowed {
-                Button("Turn on direct paste") { model.closeShelf(); model.windows?.openWelcome() }
-                    .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(Theme.accent)
-            }
-            Spacer(minLength: 12)
-            ForEach(suggestions, id: \.label) { suggestion in
-                Button(suggestion.label) { suggestion.apply() }.buttonStyle(ChipStyle(isOn: false))
-            }
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").foregroundStyle(Theme.faded)
-                ForEach(activeFilters, id: \.label) { filter in
-                    Button { filter.apply() } label: {
-                        HStack(spacing: 4) { Text(filter.label); Image(systemName: "xmark").font(.system(size: 8, weight: .bold)) }
-                    }
-                    .buttonStyle(ChipStyle(isOn: true)).accessibilityLabel("Remove filter \(filter.label)")
+        // The lists sit in the middle and scroll once they no longer fit.
+        GeometryReader { proxy in
+            ScrollViewReader { scroller in
+                ScrollView(.horizontal) {
+                    lists.frame(minWidth: proxy.size.width, minHeight: proxy.size.height)
                 }
-                TextField("Search clips", text: $model.words).textFieldStyle(.plain).focused($isFocused).frame(minWidth: 90)
-                if model.isSearching {
-                    Button { model.clearSearch() } label: { Image(systemName: "xmark.circle.fill") }
-                        .buttonStyle(.plain).foregroundStyle(Theme.faded).accessibilityLabel("Clear search")
+                .scrollIndicators(.never).scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                .onChange(of: model.list) { _, list in
+                    if case .board(let id) = list { scroller.scrollTo(id) }
                 }
             }
-            .font(.system(size: 13)).padding(.horizontal, 9).frame(height: 28).frame(maxWidth: 380)
-            .background(Theme.slip, in: RoundedRectangle(cornerRadius: 7))
-            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(isFocused ? Theme.accent : Theme.line, lineWidth: isFocused ? 2 : 1))
-            Button { model.showsFilters.toggle() } label: {
-                Image(systemName: "line.3.horizontal.decrease").frame(width: 28, height: 28)
-                    .background(model.showsFilters ? Theme.slip : .clear, in: RoundedRectangle(cornerRadius: 7))
-            }
-            .buttonStyle(.plain).foregroundStyle(Theme.ink).help("Filters").accessibilityLabel("Filters")
-            Menu {
-                Button("New Text Clip") { model.windows?.openEditor(for: nil) }
-                Button("Start Queue") { model.closeShelf(); model.startQueue() }
-                Button("Import Board…") { model.importBoard() }
-                Button("Join Shared Board…") { SyncDialogs.join() }
-                Divider()
-                Button("Settings…") { model.windows?.openSettings() }
-            } label: { Image(systemName: "ellipsis") }
-                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().frame(width: 28, height: 28)
-                .foregroundStyle(Theme.ink).accessibilityLabel("More")
         }
-        .padding(.horizontal, 16).frame(height: 50)
+        .padding(.horizontal, 60)
+        .overlay(alignment: .trailing) { trailing.padding(.trailing, 18) }
+        .frame(height: isCompact ? 44 : 60)
         .onChange(of: model.isSearchFocused) { _, focused in isFocused = focused }
         .onChange(of: isFocused) { _, focused in
             if focused { model.windows?.moveCaretToEnd() }
@@ -104,12 +73,78 @@ private struct ShelfHeader: View {
         }
     }
 
-    private var title: String {
-        if model.isSearching { return model.clips.count == 1 ? "1 result" : "\(model.clips.count) results" }
-        switch model.list {
-        case .history: return "History"
-        case .suggested: return "Suggested\(model.targetApp?.localizedName.map { " for \($0)" } ?? "")"
-        case .board: return model.currentBoard?.name ?? "Board"
+    private var lists: some View {
+        HStack(spacing: 8) {
+            if showsField {
+                searchField
+                ForEach(suggestions, id: \.label) { suggestion in
+                    Button(suggestion.label) { suggestion.apply() }.buttonStyle(ChipStyle(isOn: false))
+                }
+            } else {
+                Button { model.isSearchFocused = true } label: {
+                    Image(systemName: "magnifyingglass").font(.system(size: 15, weight: .medium)).frame(width: 28, height: 28).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).foregroundStyle(Theme.ink).help("Search (⌘F)").accessibilityLabel("Search")
+            }
+            ListBar()
+        }
+    }
+
+    private var searchField: some View {
+        @Bindable var model = model
+        return HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").foregroundStyle(Theme.faded)
+            ForEach(activeFilters, id: \.label) { filter in
+                Button { filter.apply() } label: {
+                    HStack(spacing: 4) { Text(filter.label); Image(systemName: "xmark").font(.system(size: 8, weight: .bold)) }
+                }
+                .buttonStyle(ChipStyle(isOn: true)).accessibilityLabel("Remove filter \(filter.label)")
+            }
+            TextField("Search clips", text: $model.words).textFieldStyle(.plain).focused($isFocused).frame(width: 150)
+                .onAppear { if model.isSearchFocused { isFocused = true } }
+            if model.isSearching {
+                Text(model.clips.count.formatted()).foregroundStyle(Theme.faded).monospacedDigit().accessibilityLabel("\(model.clips.count) results")
+            }
+            Button { model.showsFilters.toggle() } label: {
+                Image(systemName: "line.3.horizontal.decrease").foregroundStyle(model.showsFilters ? Theme.accent : Theme.ink)
+            }
+            .buttonStyle(.plain).help("Filters").accessibilityLabel("Filters")
+            Button { model.clearSearch() } label: { Image(systemName: "xmark.circle.fill") }
+                .buttonStyle(.plain).foregroundStyle(Theme.faded).accessibilityLabel("Clear search")
+        }
+        .font(.system(size: 13)).padding(.horizontal, 10).frame(height: 28).fixedSize()
+        .background(Theme.card.opacity(0.75), in: Capsule())
+        .overlay(Capsule().strokeBorder(isFocused ? Theme.accent : Theme.line, lineWidth: isFocused ? 2 : 1))
+    }
+
+    private var trailing: some View {
+        HStack(spacing: 6) {
+            if model.pausedUntil != nil {
+                Button { model.resume() } label: { Image(systemName: "pause.circle.fill").font(.system(size: 15)) }
+                    .buttonStyle(.plain).foregroundStyle(.orange).help("Paused. Click to resume saving copies.").accessibilityLabel("Resume")
+            }
+            Menu {
+                if needsPermission {
+                    Button("Turn On Direct Paste…") { model.closeShelf(); model.windows?.openWelcome() }
+                    Divider()
+                }
+                Button("New Text Clip") { model.windows?.openEditor(for: nil) }
+                Button("Start Queue") { model.closeShelf(); model.startQueue() }
+                if model.preferences.showsSuggestions {
+                    Button("Suggested\(model.targetApp?.localizedName.map { " for \($0)" } ?? "")") { model.clearSearch(); model.list = .suggested }
+                }
+                Divider()
+                Button("Import Board…") { model.importBoard() }
+                Button("Join Shared Board…") { SyncDialogs.join() }
+                Divider()
+                Button("Settings…") { model.windows?.openSettings() }
+            } label: { Image(systemName: "ellipsis").font(.system(size: 15, weight: .semibold)) }
+                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().frame(width: 28, height: 28)
+                .foregroundStyle(Theme.ink).accessibilityLabel("More")
+                .overlay(alignment: .topTrailing) {
+                    if needsPermission { Circle().fill(.orange).frame(width: 6, height: 6).offset(x: -1, y: 5).allowsHitTesting(false) }
+                }
+                .help(needsPermission ? "Direct paste is off" : "More")
         }
     }
 
@@ -147,10 +182,9 @@ struct ChipStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.font(.system(size: 12)).lineLimit(1).fixedSize()
-            .foregroundStyle(isOn ? Theme.shelf : Theme.ink)
+            .foregroundStyle(isOn ? .white : Theme.ink)
             .padding(.horizontal, 8).frame(height: 21)
-            .background(isOn ? Theme.ink : Theme.slip, in: RoundedRectangle(cornerRadius: 5))
-            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Theme.line, lineWidth: isOn ? 0 : 1))
+            .background(isOn ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.pill), in: Capsule())
             .opacity(configuration.isPressed ? 0.7 : 1)
     }
 }
@@ -183,9 +217,9 @@ private struct FilterBar: View {
                     chip(app.name, model.sources.contains(app.id)) { model.sources.formSymmetricDifference([app.id]) }
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 23)
         }
-        .scrollIndicators(.never).frame(height: 30).padding(.bottom, 6)
+        .scrollIndicators(.never).frame(height: 24).padding(.bottom, 8)
     }
 
     private var divider: some View { Theme.line.frame(width: 1, height: 16).padding(.horizontal, 4) }
@@ -205,19 +239,22 @@ private struct ClipRow: View {
             if model.clips.isEmpty {
                 EmptyState().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                let height = max(proxy.size.height - 18, 60)
-                let width = isCompact ? 170 : min(max(height * 0.98, 190), 300)
+                let bottom: CGFloat = isCompact ? 14 : 23
+                let height = max(proxy.size.height - bottom - 6, 60)
+                let width = isCompact ? 170 : min(max(height, 190), 340)
                 ScrollViewReader { scroller in
                     ScrollView(.horizontal) {
-                        LazyHStack(spacing: 12) {
+                        LazyHStack(spacing: isCompact ? 14 : 24) {
                             ForEach(Array(model.clips.enumerated()), id: \.element.id) { index, clip in
                                 ClipCard(clip: clip, index: index, size: CGSize(width: width, height: height), isCompact: isCompact)
                                     .id(clip.id)
                                     .onAppear { model.loadMore(after: clip) }
                             }
                         }
-                        .padding(EdgeInsets(top: 2, leading: 16, bottom: 16, trailing: 16))
+                        .padding(EdgeInsets(top: 6, leading: 0, bottom: bottom, trailing: 0))
                     }
+                    // A margin, not padding: scrolling to a card then leaves room beside it.
+                    .contentMargins(.horizontal, 23, for: .scrollContent)
                     .scrollIndicators(.never)
                     .onChange(of: model.cursor) { _, id in
                         guard let id else { return }

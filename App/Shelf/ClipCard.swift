@@ -2,39 +2,6 @@ import ClipboardCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// A paper slip with its top-right corner folded down.
-struct SlipShape: InsettableShape {
-    var fold: CGFloat
-    var inset: CGFloat = 0
-
-    func path(in rect: CGRect) -> Path {
-        let r = rect.insetBy(dx: inset, dy: inset), radius = 7 - inset / 2
-        var path = Path()
-        path.move(to: CGPoint(x: r.minX + radius, y: r.minY))
-        path.addLine(to: CGPoint(x: r.maxX - fold, y: r.minY))
-        path.addLine(to: CGPoint(x: r.maxX, y: r.minY + fold))
-        path.addArc(tangent1End: CGPoint(x: r.maxX, y: r.maxY), tangent2End: CGPoint(x: r.minX, y: r.maxY), radius: radius)
-        path.addArc(tangent1End: CGPoint(x: r.minX, y: r.maxY), tangent2End: CGPoint(x: r.minX, y: r.minY), radius: radius)
-        path.addArc(tangent1End: CGPoint(x: r.minX, y: r.minY), tangent2End: CGPoint(x: r.maxX, y: r.minY), radius: radius)
-        path.closeSubpath()
-        return path
-    }
-
-    func inset(by amount: CGFloat) -> SlipShape { SlipShape(fold: fold, inset: inset + amount) }
-}
-
-struct FoldedCorner: Shape {
-    func path(in rect: CGRect) -> Path {
-        Path { path in
-            path.move(to: CGPoint(x: rect.minX, y: rect.minY))
-            path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
-            path.addLine(to: CGPoint(x: rect.minX + 4, y: rect.maxY))
-            path.addQuadCurve(to: CGPoint(x: rect.minX, y: rect.maxY - 4), control: CGPoint(x: rect.minX, y: rect.maxY))
-            path.closeSubpath()
-        }
-    }
-}
-
 struct ClipCard: View {
     let clip: Clip
     let index: Int
@@ -44,24 +11,28 @@ struct ClipCard: View {
     @State private var isDropTarget = false
 
     private var isSelected: Bool { model.selection.contains(clip.id) }
-    private var fold: CGFloat { isCompact ? 16 : 22 }
+    private var headerHeight: CGFloat { isCompact ? 34 : 52 }
 
     var body: some View {
+        let details = model.details(for: clip)
         VStack(spacing: 0) {
-            ClipContent(clip: clip, isCompact: isCompact)
+            header
+            ClipContent(clip: clip, details: details, isCompact: isCompact)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .clipped()
-            if !isCompact || model.renamingClip == clip.id { footer }
         }
         .frame(width: size.width, height: size.height)
-        .background(Theme.slip)
-        .clipShape(SlipShape(fold: fold))
-        .overlay(alignment: .topTrailing) {
-            FoldedCorner().fill(clip.kind.tint).frame(width: fold, height: fold)
+        .background(details.background.map(Color.init(nsColor:)) ?? Theme.card)
+        .overlay(alignment: .bottomTrailing) { if model.showsNumbers, index < 9 { number } }
+        .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .shadow(color: .black.opacity(0.07), radius: 3, y: 1)
+        .overlay {
+            // Around the card, so it covers none of it.
+            RoundedRectangle(cornerRadius: Theme.cardRadius + 3.5, style: .continuous)
+                .strokeBorder(Theme.accent, lineWidth: isSelected ? 4 : 0).padding(-3.5)
         }
-        .overlay(SlipShape(fold: fold).strokeBorder(isSelected ? Theme.accent : Theme.line, lineWidth: isSelected ? 3 : 1))
         .overlay(alignment: .leading) {
-            if isDropTarget { Theme.accent.frame(width: 4).offset(x: -8) }
+            if isDropTarget { Theme.accent.frame(width: 4).clipShape(Capsule()).offset(x: isCompact ? -9 : -14) }
         }
         .contentShape(Rectangle())
         .onTapGesture(count: 2) { model.paste([clip]) }
@@ -76,108 +47,155 @@ struct ClipCard: View {
         }
         .contextMenu { ClipMenu(clip: clip) }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(clip.kind.label), \(clip.displayTitle ?? String(clip.text.prefix(80)))")
+        .accessibilityLabel("\(clip.cardLabel), \(clip.displayTitle ?? String(clip.text.prefix(80)))")
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { model.paste([clip]) }
     }
 
-    private var footer: some View {
-        HStack(spacing: 6) {
-            if let icon = AppIcons.icon(for: clip.sourceID) {
-                Image(nsImage: icon).resizable().frame(width: 16, height: 16)
-            } else {
-                Image(systemName: clip.kind.symbol).font(.system(size: 11)).foregroundStyle(clip.kind.tint)
-            }
-            if model.renamingClip == clip.id {
-                RenameField(text: clip.title ?? "", prompt: "Title") { model.rename(clip, to: $0) }
-            } else {
-                VStack(alignment: .leading, spacing: 0) {
-                    if let title = clip.title {
-                        Text(title).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Theme.ink)
-                    }
-                    TimelineView(.periodic(from: .now, by: 30)) { context in
-                        Text(age(at: context.date)).font(.system(size: 10.5)).foregroundStyle(Theme.faded)
+    private var header: some View {
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 1) {
+                if model.renamingClip == clip.id {
+                    RenameField(text: clip.title ?? "", prompt: "Title") { model.rename(clip, to: $0) }
+                } else {
+                    Text(clip.title ?? clip.cardLabel).font(.system(size: isCompact ? 12.5 : 14.5, weight: .semibold))
+                        .onTapGesture(count: 2) { model.renamingClip = clip.id }
+                }
+                if !isCompact {
+                    HStack(spacing: 5) {
+                        TimelineView(.periodic(from: .now, by: 30)) { context in
+                            Text(age(at: context.date)).font(.system(size: 11.5)).opacity(0.85)
+                        }
+                        if model.isSearching, let board = model.boards.first(where: { $0.id == clip.boardID }) {
+                            Circle().fill(Theme.board(board)).stroke(.white, lineWidth: 1.5).frame(width: 9, height: 9).help(board.name)
+                        }
                     }
                 }
-                .lineLimit(1)
-                .onTapGesture(count: 2) { model.renamingClip = clip.id }
             }
-            Spacer(minLength: 0)
-            if model.isSearching, let board = model.boards.first(where: { $0.id == clip.boardID }) {
-                RoundedRectangle(cornerRadius: 2).fill(Theme.board(board)).frame(width: 9, height: 9).help(board.name)
-            }
-            if index < 9, model.renamingClip != clip.id {
-                Text("\(index + 1)").font(.system(size: 10.5, weight: .medium).monospacedDigit()).foregroundStyle(Theme.faded)
-            }
+            .lineLimit(1)
+            Spacer(minLength: headerHeight + 8)
         }
-        .padding(.horizontal, 10)
-        .frame(height: 36)
-        .overlay(alignment: .top) { Theme.line.opacity(0.6).frame(height: 1) }
+        .foregroundStyle(.white)
+        .padding(.leading, 12)
+        .frame(height: headerHeight)
+        .background(alignment: .trailing) { source }
+        .background(AppIcons.color(for: clip.sourceID).map(Color.init(nsColor:)) ?? clip.kind.tint)
+        .clipped()
+    }
+
+    /// The icon of the app the clip came from, large enough for its tile to fill the header.
+    @ViewBuilder private var source: some View {
+        if let icon = AppIcons.icon(for: clip.sourceID) {
+            let side = headerHeight * 1.5
+            Image(nsImage: icon).resizable().interpolation(.high).frame(width: side, height: side)
+                .offset(x: side * 0.1).help(clip.sourceName ?? "")
+        } else {
+            Image(systemName: clip.kind.symbol).font(.system(size: headerHeight * 0.42, weight: .medium)).foregroundStyle(.white.opacity(0.9))
+                .frame(width: headerHeight).help(clip.sourceName ?? "")
+        }
+    }
+
+    private var number: some View {
+        Text("\(index + 1)").font(.system(size: 12, weight: .semibold).monospacedDigit()).foregroundStyle(.white)
+            .frame(width: 22, height: 22).background(.black.opacity(0.55), in: Circle()).padding(8)
     }
 
     private func age(at now: Date) -> String {
-        let seconds = now.timeIntervalSince(clip.createdAt)
-        let time = seconds < 60 ? "just now" : clip.createdAt.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated))
-        return [clip.sourceName, time].compactMap { $0 }.joined(separator: ", ")
+        now.timeIntervalSince(clip.createdAt) < 60 ? "just now" : clip.createdAt.formatted(.relative(presentation: .numeric, unitsStyle: .wide))
     }
 }
 
 struct ClipContent: View {
     let clip: Clip
+    let details: CardDetails
     let isCompact: Bool
     @Environment(AppModel.self) private var model
 
     var body: some View {
         switch clip.kind {
         case .text:
-            Text(clip.text.prefix(900).trimmingCharacters(in: .whitespacesAndNewlines))
-                .font(.system(size: isCompact ? 11.5 : 12.5)).lineSpacing(2).foregroundStyle(Theme.ink)
-                .padding(EdgeInsets(top: 11, leading: 12, bottom: 4, trailing: 20))
+            text.lineSpacing(1.5)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .clipped()
+                .mask {
+                    VStack(spacing: 0) {
+                        Color.black
+                        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 26)
+                    }
+                }
+                .padding(EdgeInsets(top: isCompact ? 7 : 12, leading: 12, bottom: isCompact ? 0 : 27, trailing: 12))
+                .overlay(alignment: .bottom) {
+                    if !isCompact {
+                        Text(clip.text.count == 1 ? "1 character" : "\(clip.text.count.formatted()) characters").font(.system(size: 11.5))
+                            .foregroundStyle(details.background.map { $0.isLight ? Color.black.opacity(0.5) : .white.opacity(0.6) } ?? Theme.faded)
+                            .padding(.bottom, 9)
+                    }
+                }
         case .color:
             let color = NSColor(hexText: clip.text) ?? .gray
-            Color(nsColor: color).overlay(alignment: .bottomLeading) {
-                Text(clip.text).font(.system(size: isCompact ? 13 : 17, weight: .semibold).monospaced())
-                    .foregroundStyle(color.isLight ? Color.black : .white).padding(12)
+            Color(nsColor: color).overlay {
+                Text(clip.text).font(.system(size: isCompact ? 14 : 19, weight: .semibold).monospaced())
+                    .foregroundStyle(color.isLight ? Color.black.opacity(0.8) : .white)
             }
         case .image:
             if let image = model.image(for: clip) {
                 Color.clear.overlay { Image(nsImage: image).resizable().scaledToFill() }.clipped()
+                    .overlay(alignment: .bottom) {
+                        if !isCompact, let size = details.pixels {
+                            Text(verbatim: "\(Int(size.width)) × \(Int(size.height))").font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.9))
+                                .padding(.horizontal, 6).frame(height: 18)
+                                .background(.black.opacity(0.4), in: RoundedRectangle(cornerRadius: 6)).padding(.bottom, 8)
+                        }
+                    }
             } else {
-                placeholder("photo", "Image")
+                symbol("photo")
             }
         case .link:
             VStack(alignment: .leading, spacing: 0) {
-                if !isCompact, let image = model.image(for: clip) {
-                    Color.clear.overlay { Image(nsImage: image).resizable().scaledToFill() }.clipped()
+                if !isCompact {
+                    if let image = model.image(for: clip) {
+                        Color.clear.overlay { Image(nsImage: image).resizable().scaledToFill() }.clipped()
+                    } else {
+                        symbol("globe")
+                    }
                 }
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(clip.linkTitle ?? host).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(2)
-                    Text(clip.linkTitle == nil ? clip.text : host).font(.system(size: 11)).foregroundStyle(ClipKind.link.tint).lineLimit(isCompact ? 1 : 2)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(clip.linkTitle ?? address).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.ink)
+                    Text(address).font(.system(size: 11.5)).foregroundStyle(Theme.faded)
                 }
-                .padding(EdgeInsets(top: 10, leading: 12, bottom: 8, trailing: 20))
+                .lineLimit(1).padding(.horizontal, 12).padding(.vertical, isCompact ? 8 : 10)
             }
         case .file:
             let urls = clip.fileURLs
-            VStack(alignment: .leading, spacing: 7) {
-                if let url = urls.first {
-                    Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable()
-                        .frame(width: isCompact ? 32 : 52, height: isCompact ? 32 : 52)
-                    Text(urls.count == 1 ? url.lastPathComponent : "\(urls.count) files")
-                        .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(2)
-                    if !isCompact {
-                        Text(urls.count == 1 ? url.deletingLastPathComponent().path : urls.map(\.lastPathComponent).joined(separator: ", "))
-                            .font(.system(size: 11)).foregroundStyle(Theme.faded).lineLimit(3)
-                    }
+            if let url = urls.first {
+                VStack(spacing: isCompact ? 4 : 0) {
+                    Spacer(minLength: 0)
+                    FileArtwork(url: url, side: isCompact ? 36 : 112)
+                    Spacer(minLength: 0)
+                    Text(urls.count == 1 ? (["Audio", "Video"].contains(clip.cardLabel) ? url.deletingPathExtension() : url).lastPathComponent : urls.map(\.lastPathComponent).joined(separator: ", "))
+                        .font(.system(size: 12)).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.middle)
                 }
+                .frame(maxWidth: .infinity).padding(.horizontal, 12).padding(.bottom, isCompact ? 6 : 10)
             }
-            .padding(12)
         }
     }
 
-    private var host: String { URL(string: clip.text)?.host() ?? clip.text }
+    private var text: Text {
+        if let rich = details.text { return Text(rich) }
+        return Text(clip.text.prefix(900).trimmingCharacters(in: .whitespacesAndNewlines))
+            .font(.system(size: isCompact ? 11.5 : 12.5)).foregroundStyle(Theme.ink)
+    }
 
-    private func placeholder(_ symbol: String, _ label: String) -> some View {
-        Label(label, systemImage: symbol).foregroundStyle(Theme.faded).padding(12)
+    /// The address as people write it: without the scheme and "www.".
+    private var address: String {
+        var address = clip.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        for prefix in ["https://", "http://", "www."] where address.lowercased().hasPrefix(prefix) { address = String(address.dropFirst(prefix.count)) }
+        return address.hasSuffix("/") ? String(address.dropLast()) : address
+    }
+
+    private func symbol(_ name: String) -> some View {
+        Image(systemName: name).font(.system(size: 40, weight: .light)).foregroundStyle(Theme.faded.opacity(0.7))
+            .frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.pill)
     }
 }
 
@@ -189,7 +207,7 @@ struct RenameField: View {
 
     var body: some View {
         TextField(prompt, text: $text)
-            .textFieldStyle(.plain).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.ink)
+            .textFieldStyle(.plain).font(.system(size: 13, weight: .medium))
             .focused($isFocused)
             .onAppear { isFocused = true }
             .onSubmit { commit(text) }
@@ -220,7 +238,7 @@ struct ClipMenu: View {
         }
         if clips.contains(where: { $0.boardID != nil }) { Button("Remove from Board") { model.unpin(clips) } }
         if model.isSearching, clips.count == 1 {
-            Button("Show in \(clip.inHistory ? "History" : model.boards.first { $0.id == clip.boardID }?.name ?? "Board")") { model.jumpToList(of: clip) }
+            Button("Show in \(clip.inHistory ? "Clipboard" : model.boards.first { $0.id == clip.boardID }?.name ?? "Board")") { model.jumpToList(of: clip) }
         }
         Divider()
         if clips.count == 1 {

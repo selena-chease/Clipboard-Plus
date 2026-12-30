@@ -25,7 +25,7 @@ struct QueueView: View {
                     .menuStyle(.button).menuIndicator(.hidden).fixedSize().accessibilityLabel("More")
                 Button { model.closeQueue() } label: { Image(systemName: "xmark") }.help("Empty and close").accessibilityLabel("Close queue")
             }
-            .buttonStyle(.plain).font(.system(size: 12, weight: .medium)).padding(.horizontal, 14).frame(height: 42).background(Theme.rail)
+            .buttonStyle(.plain).font(.system(size: 12, weight: .medium)).padding(.horizontal, 14).frame(height: 42)
 
             if model.queue.clips.isEmpty {
                 VStack(spacing: 6) {
@@ -50,12 +50,11 @@ struct QueueView: View {
                     }
                     .controlSize(.small)
                 }
-                .padding(12).frame(maxWidth: .infinity, alignment: .leading).background(Theme.rail)
+                .padding(12).frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .foregroundStyle(Theme.ink).background(Theme.shelf)
-        .clipShape(RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(isDropTarget ? Theme.accent : Theme.line, lineWidth: isDropTarget ? 2 : 1))
+        .foregroundStyle(Theme.ink).glassPanel(radius: 18)
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Theme.accent, lineWidth: isDropTarget ? 2 : 0))
         .onDrop(of: [.clip, .fileURL, .url, .image, .rtf, .plainText], isTargeted: $isDropTarget) { providers in
             if providers.contains(where: { $0.hasItemConformingToTypeIdentifier(UTType.clip.identifier) }) {
                 model.startQueue(with: model.clips.filter { model.dragged.contains($0.id) })
@@ -108,8 +107,8 @@ private struct QueueRow: View {
             }
         }
         .padding(.horizontal, 10).padding(.vertical, 8).frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.slip, in: RoundedRectangle(cornerRadius: 7))
-        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(isNext ? Theme.accent : Theme.line, lineWidth: isNext ? 2 : 1))
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.accent, lineWidth: isNext ? 2.5 : 0))
         .overlay(alignment: .top) { if isDropTarget { Theme.accent.frame(height: 3).offset(y: -5) } }
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }

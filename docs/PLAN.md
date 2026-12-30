@@ -1,16 +1,15 @@
 # Clipboard Plus: plan
 
 A native macOS clipboard manager. It covers the feature set of apps like Paste, with its own
-name, icon, layout, colors, vocabulary and wording.
+name, icon and wording.
 
 ## Design direction
 
-- **Shape:** a floating shelf at the bottom of the active display. Lists sit in a vertical rail
-  on the left; clips run horizontally on the right.
-- **Clip = paper slip:** content first, a quiet footer (app, age, quick number) and a folded
-  corner whose color tells the kind. The app icon is the same slip with a plus.
-- **Color:** pine and sage surfaces, persimmon accent. Light and dark.
-- **Words:** History, Suggested, Boards, Queue.
+- **Shape:** a frosted glass shelf at the bottom of the active display. The lists run along the top, in
+  the middle, and the clips below them in one row. Suggested is in the More menu.
+- **Clip = square card:** a header in the color of the app's icon, with the kind, the age and the icon, then
+  the content. Holding ⌘ shows the quick paste numbers.
+- **Color:** white cards on glass, system blue for the selection. Light and dark.
 
 ## Architecture
 
