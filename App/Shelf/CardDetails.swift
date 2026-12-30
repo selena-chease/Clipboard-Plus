@@ -9,13 +9,19 @@ final class CardDetails {
     var text: AttributedString?
     var background: NSColor?
     var pixels: CGSize?
+    /// Counting the characters of a long text takes a moment, too long for every redraw.
+    var characters = 0
 }
 
 extension AppModel {
+    static func detailsKey(_ clip: Clip) -> NSString { "\(clip.id) \(clip.fingerprint)" as NSString }
+
     func details(for clip: Clip) -> CardDetails {
-        let key = "\(clip.id) \(clip.fingerprint)" as NSString
+        _ = contentRevision // Redraws the card when this changes.
+        let key = Self.detailsKey(clip)
         if let cached = cardDetails.object(forKey: key) { return cached }
         let details = CardDetails()
+        if clip.kind == .text { details.characters = clip.text.count }
         if clip.kind == .image, let data = (try? store.blobs(clip.id)).flatMap(PasteboardIO.imageData) {
             details.pixels = ImageTools.pixelSize(data)
         } else if clip.kind == .text, let rtf = (try? store.blobs(clip.id))?.first(where: { $0.type == UTType.rtf.identifier }), rtf.data.count < 300_000 {

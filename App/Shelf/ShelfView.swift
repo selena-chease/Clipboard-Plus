@@ -103,7 +103,7 @@ private struct TopBar: View {
             TextField("Search clips", text: $model.words).textFieldStyle(.plain).focused($isFocused).frame(width: 150)
                 .onAppear { if model.isSearchFocused { isFocused = true } }
             if model.isSearching {
-                Text(model.clips.count.formatted()).foregroundStyle(Theme.faded).monospacedDigit().accessibilityLabel("\(model.clips.count) results")
+                Text(model.clips.count.formatted() + (model.hasMore ? "+" : "")).foregroundStyle(Theme.faded).monospacedDigit().accessibilityLabel("\(model.clips.count)\(model.hasMore ? " or more" : "") results")
             }
             Button { model.showsFilters.toggle() } label: {
                 Image(systemName: "line.3.horizontal.decrease").foregroundStyle(model.showsFilters ? Theme.accent : Theme.ink)

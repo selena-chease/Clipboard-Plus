@@ -8,6 +8,9 @@ final class ClipboardWatcher {
     private var lastChange: Int
     private var timer: Timer?
     private var emptyChecks = 0
+    /// The last copy that is still being converted. Later copies wait for it, so they arrive in order.
+    private var converting: Task<Void, Never>?
+    private var waiting = 0
     var rules: () -> CaptureRules = { CaptureRules() }
     var isPaused: () -> Bool = { false }
     var onCopy: (ClipRecord) -> Void = { _ in }
@@ -35,9 +38,25 @@ final class ClipboardWatcher {
         lastChange = pasteboard.changeCount
         guard !isPaused() else { return }
         let app = NSWorkspace.shared.frontmostApplication
-        if let record = PasteboardIO.read(pasteboard, sourceID: app?.bundleIdentifier,
-                                          sourceName: app?.localizedName, rules: rules()) {
-            onCopy(record)
+        guard let copy = PasteboardIO.copy(from: pasteboard, sourceID: app?.bundleIdentifier,
+                                           sourceName: app?.localizedName, rules: rules()) else { return }
+        deliver(copy)
+    }
+
+    /// Compressing a large image takes a while, so that happens away from the main thread.
+    private func deliver(_ copy: PasteboardIO.Copy) {
+        guard copy.isSlow || waiting > 0 else {
+            if let record = copy.record() { onCopy(record) }
+            return
+        }
+        let previous = converting
+        waiting += 1
+        converting = Task {
+            await previous?.value
+            let record = await Task.detached(priority: .userInitiated) { copy.record() }.value
+            waiting -= 1
+            if waiting == 0 { converting = nil }
+            if let record { onCopy(record) }
         }
     }
 }

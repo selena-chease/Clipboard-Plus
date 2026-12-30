@@ -57,6 +57,10 @@ final class Preferences {
     /// Called when a change must reach something outside the interface, such as a hot key.
     @ObservationIgnored var onChange: () -> Void = {}
 
+    /// While Settings records new keys, the current ones must not open the shelf.
+    /// The name of the row that records, so only one does at a time.
+    var recordingShortcut: String? { didSet { onChange() } }
+
     var retention: Retention { didSet { save(retention.rawValue, "retention") } }
     var pastesToActiveApp: Bool { didSet { save(pastesToActiveApp, "pastesToActiveApp") } }
     var alwaysPlainText: Bool { didSet { save(alwaysPlainText, "alwaysPlainText") } }
@@ -136,5 +140,12 @@ final class Preferences {
         rules.ignoreConfidential = ignoresConfidential
         rules.ignoreTransient = ignoresTransient
         return rules
+    }
+}
+
+extension NSEvent {
+    /// The letter of a ⌘ shortcut. Layouts such as Russian or Greek type Latin letters while ⌘ is held.
+    var commandCharacter: String {
+        (characters(byApplyingModifiers: .command) ?? charactersIgnoringModifiers ?? "").lowercased()
     }
 }

@@ -59,13 +59,7 @@ struct BoardRow: View {
             if model.renamingBoard == board.id {
                 HStack(spacing: 6) {
                     mark
-                    RenameField(text: board.name, prompt: "Board name") { name in
-                        model.renamingBoard = nil
-                        var board = board
-                        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !name.isEmpty { board.name = name }
-                        model.update(board)
-                    }
+                    RenameField(text: board.name, prompt: "Board name") { model.rename(board, to: $0) }
                     .frame(width: 120)
                 }
                 .padding(.leading, 10).padding(.trailing, 12).frame(height: 28)

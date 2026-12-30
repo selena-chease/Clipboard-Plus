@@ -59,7 +59,9 @@ final class AppModel {
     @ObservationIgnored private var queueArmedID: UUID?
     @ObservationIgnored var dragged: [UUID] = []
 
-    private(set) var pausedUntil: Date?
+    private(set) var pausedUntil: Date? { didSet { onPause() } }
+    /// Lets the menu bar icon show that copies are not saved.
+    @ObservationIgnored var onPause: () -> Void = {}
     @ObservationIgnored private var resumeTask: Task<Void, Never>?
 
     private struct UndoStep {
@@ -69,6 +71,8 @@ final class AppModel {
     @ObservationIgnored private var undoSteps: [UndoStep] = []
     @ObservationIgnored private let images = NSCache<NSUUID, NSImage>()
     @ObservationIgnored let cardDetails = NSCache<NSString, CardDetails>()
+    /// Goes up when contents change in a way the clips themselves don't show, such as new formatting for the same text.
+    private(set) var contentRevision = 0
 
     private init() {
         do {
@@ -81,6 +85,7 @@ final class AppModel {
             exit(1)
         }
         sync = SyncManager(store: store)
+        images.countLimit = 200
         watcher.rules = { [preferences, sync] in
             var rules = preferences.captureRules
             rules.ignoreOtherDevices = sync.isOn
@@ -124,6 +129,7 @@ final class AppModel {
     private func receivedChanges() {
         let wasLocked = Set(boards.filter(\.isLocked).map(\.id))
         images.removeAllObjects()
+        forgetCardDetails()
         loadRetention()
         reload()
         if !Set(boards.filter(\.isLocked).map(\.id)).isSubset(of: wasLocked) { hideLockedContent() }
@@ -150,9 +156,21 @@ final class AppModel {
         return false
     }
 
-    /// Runs a store change and tells the user if it fails.
-    private func attempt(_ body: () throws -> Void) {
-        do { try body() } catch { show("That didn't work: \(error)") }
+    /// Runs a store change and tells the user if it fails. Returns true if it worked.
+    @discardableResult
+    private func attempt(_ body: () throws -> Void) -> Bool {
+        do {
+            try body()
+            return true
+        } catch {
+            show("That didn't work: \(error)")
+            return false
+        }
+    }
+
+    private func forgetCardDetails() {
+        cardDetails.removeAllObjects()
+        contentRevision += 1
     }
 
     func show(_ message: String) {
@@ -171,6 +189,8 @@ final class AppModel {
             var record = record
             record.clip.deviceName = SyncManager.deviceName
             let clip = try store.add(record)
+            // The same text can come back with other formatting.
+            cardDetails.removeObject(forKey: Self.detailsKey(clip))
             enrich(clip, blobs: record.blobs)
             if isQueueOpen {
                 queue.add([clip])
@@ -206,6 +226,17 @@ final class AppModel {
 
     func applyRetention() {
         attempt { try store.applyRetention(preferences.retention) }
+    }
+
+    func eraseHistory() {
+        attempt { try store.eraseHistory() }
+        // Undo and the queue would otherwise still hold what was erased.
+        undoSteps.removeAll()
+        images.removeAllObjects()
+        forgetCardDetails()
+        try? FileManager.default.removeItem(at: imageExportDirectory)
+        if isQueueOpen { armQueue() }
+        reload()
     }
 
     func pause(for seconds: TimeInterval?) {
@@ -276,8 +307,11 @@ final class AppModel {
         if let unsent = try? store.hasUnsentChanges(), unsent { sync.changed() }
     }
 
+    /// True when only the first part of a long list is loaded.
+    var hasMore: Bool { clips.count >= limit }
+
     func loadMore(after clip: Clip) {
-        guard clips.count >= limit, clip.id == clips.last?.id else { return }
+        guard hasMore, clip.id == clips.last?.id else { return }
         limit += 300
         reload()
     }
@@ -359,7 +393,11 @@ final class AppModel {
 
     func openShelf() {
         let front = NSWorkspace.shared.frontmostApplication
-        if front?.processIdentifier != ProcessInfo.processInfo.processIdentifier { targetApp = front }
+        if front?.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+            targetApp = front
+        } else if NSApp.keyWindow?.canBecomeMain == true {
+            targetApp = nil // One of our own windows, such as the editor, gets the paste.
+        }
         lock.shelfOpened()
         sync.syncNow()
         clearSearch()
@@ -401,11 +439,20 @@ final class AppModel {
         }
         closeShelf()
         Task {
+            await returnToTarget()
             try? await Task.sleep(for: .milliseconds(120))
             DirectPaste.pressPaste()
             try? await Task.sleep(for: .milliseconds(400))
             armQueue()
         }
+    }
+
+    /// A question or a password prompt can leave this app in front, where the paste would go nowhere.
+    private func returnToTarget() async {
+        guard NSApp.isActive, let target = targetApp, !target.isTerminated else { return }
+        NSApp.yieldActivation(to: target)
+        target.activate()
+        for _ in 0..<20 where !target.isActive { try? await Task.sleep(for: .milliseconds(25)) }
     }
 
     @discardableResult
@@ -485,7 +532,7 @@ final class AppModel {
         let next = self.clips.first { !clips.contains($0) && ($0.id == cursor) }
             ?? self.clips.drop { !clips.contains($0) }.first { !clips.contains($0) }
             ?? self.clips.last { !clips.contains($0) }
-        attempt {
+        let isDone = attempt {
             try remember(clips.map(\.id))
             // In a board, delete means "take off the board". Elsewhere it means history,
             // except for search results that only live on a board.
@@ -496,15 +543,17 @@ final class AppModel {
         }
         reload()
         select(next?.id)
-        show("Deleted. ⌘Z brings it back.")
+        if isDone { show("Deleted. ⌘Z brings it back.") }
     }
 
     func rename(_ clip: Clip, to title: String) {
+        // Esc has ended it already when the field then loses its focus.
+        guard renamingClip == clip.id else { return }
         renamingClip = nil
-        guard mayChange([clip]) else { return }
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard title != clip.title ?? "", mayChange([clip]) else { return }
         var clip = clip
-        clip.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        if clip.title?.isEmpty == true { clip.title = nil }
+        clip.title = title.isEmpty ? nil : title
         attempt {
             try remember([clip.id])
             try store.update(clip)
@@ -528,6 +577,7 @@ final class AppModel {
             latest.recognizedText = nil
             try store.update(latest, blobs: blobs)
             images.removeObject(forKey: clip.id as NSUUID)
+            forgetCardDetails()
             enrich(latest, blobs: blobs)
         }
         reload()
@@ -538,8 +588,9 @@ final class AppModel {
             var record = record
             record.clip.sourceName = record.clip.sourceName ?? "Clipboard Plus"
             record.clip.deviceName = SyncManager.deviceName
-            let clip = try store.add(record)
-            if let board = currentBoard, !needsUnlock { try store.pin([clip.id], to: board.id) }
+            let board = needsUnlock ? nil : currentBoard
+            let clip: Clip
+            if let board, mayChange([], on: board) { clip = try store.add(record, to: board.id) } else { clip = try store.add(record) }
             enrich(clip, blobs: record.blobs)
         }
         reload(selectFirst: true)
@@ -571,6 +622,16 @@ final class AppModel {
         }
     }
 
+    func rename(_ board: Board, to name: String) {
+        guard renamingBoard == board.id else { return }
+        renamingBoard = nil
+        var board = board
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name != board.name else { return }
+        board.name = name
+        update(board)
+    }
+
     func update(_ board: Board) {
         guard mayChange([], on: board) else { return }
         attempt { try store.update(board) }
@@ -587,7 +648,7 @@ final class AppModel {
             guard choice < 2 else { return }
             makesCopy = choice == 1
         }
-        attempt {
+        let isDone = attempt {
             if makesCopy {
                 try store.duplicate(clips.map(\.id), to: board.id)
             } else {
@@ -599,7 +660,7 @@ final class AppModel {
         }
         reload()
         if board.isLocked { hideLockedContent() }
-        show("Added to \(board.name)")
+        if isDone { show("Added to \(board.name)") }
     }
 
     func unpin(_ clips: [Clip]) {
@@ -738,9 +799,19 @@ final class AppModel {
     func armQueue() {
         queueArmedChange = nil
         queueArmedID = nil
-        guard isQueueOpen, let next = queue.next, write([next], plain: queue.pastesPlainText) else { return }
+        guard isQueueOpen else { return }
+        dropDeletedFromQueue()
+        guard let next = queue.next, write([next], plain: queue.pastesPlainText) else { return }
         queueArmedID = next.id
         queueArmedChange = AppEnvironment.pasteboard.changeCount
+    }
+
+    /// A clip that was deleted meanwhile can't be pasted, and would hold up the ones behind it.
+    private func dropDeletedFromQueue() {
+        attempt {
+            let gone = try queue.clips.map(\.id).filter { try store.clip($0) == nil }
+            if !gone.isEmpty { queue.discard(Set(gone)) }
+        }
     }
 
     /// The user pressed ⌘V: the front clip is used, the next one takes its place.
@@ -765,11 +836,13 @@ final class AppModel {
     }
 
     func pasteFromQueue(_ clip: Clip) {
+        dropDeletedFromQueue()
         guard queue.take(clip.id) != nil else { return }
         pasteQueued([clip])
     }
 
     func pasteWholeQueue() {
+        dropDeletedFromQueue()
         pasteQueued(queue.takeAll())
     }
 
@@ -783,6 +856,7 @@ final class AppModel {
             return
         }
         Task {
+            await returnToTarget()
             try? await Task.sleep(for: .milliseconds(150))
             DirectPaste.pressPaste()
             try? await Task.sleep(for: .milliseconds(400))
@@ -860,6 +934,8 @@ final class AppModel {
         let quick = NSEvent.ModifierFlags(rawValue: preferences.quickPasteModifier)
         let plain = NSEvent.ModifierFlags(rawValue: preferences.plainTextModifier)
 
+        // An input method, such as Japanese, needs these keys to finish the word it is composing.
+        if windows?.isComposingText == true { return false }
         if renamingClip != nil || renamingBoard != nil {
             guard key == kVK_Escape else { return false }
             renamingClip = nil
@@ -875,14 +951,19 @@ final class AppModel {
             return true
         }
 
-        if flags.contains(.command) { return handleCommand(event.charactersIgnoringModifiers?.lowercased() ?? "", key, flags) }
+        // Before the ⌘ shortcuts, because ⌘ can be the key for plain text.
+        if [kVK_Return, kVK_ANSI_KeypadEnter].contains(key), flags == plain, !isSearchFocused {
+            paste(selectedClips, plain: true)
+            return true
+        }
+        if flags.contains(.command) { return handleCommand(event.commandCharacter, key, flags) }
 
         switch key {
         case kVK_Escape:
             if isPreviewing { isPreviewing = false } else if isSearching || isSearchFocused { clearSearch() } else { closeShelf() }
         case kVK_Tab: isSearchFocused.toggle()
         case kVK_Return, kVK_ANSI_KeypadEnter:
-            if isSearchFocused { isSearchFocused = false } else { paste(selectedClips, plain: flags == plain) }
+            if isSearchFocused { isSearchFocused = false } else { paste(selectedClips) }
         case kVK_DownArrow where isSearchFocused: isSearchFocused = false
         case _ where isSearchFocused && windows?.isEditingText == true: return false
         case kVK_LeftArrow: move(-1, extending: flags == .shift)

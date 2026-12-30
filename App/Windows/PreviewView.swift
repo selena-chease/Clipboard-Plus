@@ -91,6 +91,11 @@ private struct WebPage: NSViewRepresentable {
     }
 
     func updateNSView(_ view: WKWebView, context: Context) {}
+
+    static func dismantleNSView(_ view: WKWebView, coordinator: ()) {
+        view.stopLoading()
+        view.pauseAllMediaPlayback()
+    }
 }
 
 private struct FilePreview: NSViewRepresentable {
@@ -103,6 +108,8 @@ private struct FilePreview: NSViewRepresentable {
     }
 
     func updateNSView(_ view: QLPreviewView, context: Context) {}
+
+    static func dismantleNSView(_ view: QLPreviewView, coordinator: ()) { view.close() }
 }
 
 struct RichText: NSViewRepresentable {
@@ -121,6 +128,8 @@ struct RichText: NSViewRepresentable {
         view.writingToolsBehavior = .complete
         view.textContainerInset = NSSize(width: 14, height: 14)
         view.drawsBackground = false
+        // Shows black text as white on a dark window and leaves the text itself as it is.
+        view.usesAdaptiveColorMappingForDarkAppearance = true
         scroll.drawsBackground = false
         view.textStorage?.setAttributedString(readable(text))
         view.delegate = context.coordinator
@@ -130,13 +139,12 @@ struct RichText: NSViewRepresentable {
 
     func updateNSView(_ view: NSScrollView, context: Context) {}
 
-    /// Text that names no color or font would be small and black on a dark window.
+    /// Text that names no font would be small.
     private func readable(_ source: NSAttributedString) -> NSAttributedString {
         let result = NSMutableAttributedString(attributedString: source)
         let all = NSRange(location: 0, length: result.length)
         result.enumerateAttributes(in: all) { attributes, range, _ in
             if attributes[.font] == nil { result.addAttribute(.font, value: NSFont.systemFont(ofSize: 14), range: range) }
-            if attributes[.foregroundColor] == nil { result.addAttribute(.foregroundColor, value: NSColor.labelColor, range: range) }
         }
         return result
     }

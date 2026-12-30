@@ -88,6 +88,8 @@ Then move Clipboard Plus to your Applications folder. For direct paste, allow it
 - Everything in the folders is encrypted with the code. If every Mac loses the code, the folder is unreadable.
 - Deleting clips, erasing history and the time to keep history apply to all your Macs.
 - Copied files sync as their location only. Clips over the size limit stay on their Mac.
+- While sync is on, copies that arrive through Universal Clipboard are not saved, because your other Macs send them
+  through the folder. This also leaves out copies from an iPhone or iPad.
 
 ## Keyboard shortcuts
 
@@ -139,6 +141,7 @@ Every push to `main` builds the app on GitHub and keeps it as a zip for 14 days,
 ## Documentation
 
 - [Architecture and scope](docs/PLAN.md): how the app is built and what is out of scope
+- [Changelog](CHANGELOG.md): what changed
 
 ## Pricing and support
 

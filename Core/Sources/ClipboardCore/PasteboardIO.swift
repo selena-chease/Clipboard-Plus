@@ -20,8 +20,36 @@ public enum PasteboardIO {
     static let imageTypes = ["public.png", "public.jpeg", "public.heic", "com.compuserve.gif", "public.tiff"]
     static let sizeLimit = 60_000_000
 
+    /// What was on the pasteboard at one moment. Reading it needs the main thread; `record()` does not.
+    public struct Copy: Sendable {
+        var blobs: [Blob]
+        var sourceID, sourceName: String?
+        var date = Date()
+
+        /// True if `record()` takes long enough to be noticed: it has to compress an image.
+        public var isSlow: Bool { blobs.contains { $0.type == "public.tiff" } }
+
+        public func record() -> ClipRecord? {
+            // Uncompressed TIFF is many times larger than the same pixels as PNG.
+            let blobs = blobs.map { blob in
+                guard blob.type == "public.tiff",
+                      let png = NSBitmapImageRep(data: blob.data)?.representation(using: .png, properties: [:]) else { return blob }
+                return Blob(item: blob.item, type: "public.png", data: png)
+            }
+            guard blobs.reduce(0, { $0 + $1.data.count }) <= sizeLimit else { return nil }
+            var record = PasteboardIO.record(blobs: blobs, sourceID: sourceID, sourceName: sourceName)
+            record?.clip.createdAt = date
+            return record
+        }
+    }
+
     public static func read(_ pasteboard: NSPasteboard, sourceID: String?, sourceName: String?,
                             rules: CaptureRules) -> ClipRecord? {
+        copy(from: pasteboard, sourceID: sourceID, sourceName: sourceName, rules: rules)?.record()
+    }
+
+    public static func copy(from pasteboard: NSPasteboard, sourceID: String?, sourceName: String?,
+                            rules: CaptureRules) -> Copy? {
         let types = Set((pasteboard.types ?? []).map(\.rawValue))
         guard shouldCapture(types: types, sourceID: sourceID, rules: rules) else { return nil }
 
@@ -33,15 +61,13 @@ public enum PasteboardIO {
             let skipTIFF = names.contains { $0 != "public.tiff" && imageTypes.contains($0) }
             for name in names where !name.hasPrefix("dyn.") && !(skipTIFF && name == "public.tiff") {
                 guard let data = item.data(forType: .init(name)) else { continue }
-                // Uncompressed TIFF is many times larger than the same pixels as PNG.
-                let png = name == "public.tiff" ? NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:]) : nil
-                let blob = png.map { Blob(item: index, type: "public.png", data: $0) } ?? Blob(item: index, type: name, data: data)
-                size += blob.data.count
+                // TIFF shrinks later, so its size counts then.
+                if name != "public.tiff" { size += data.count }
                 guard size <= sizeLimit else { return nil }
-                blobs.append(blob)
+                blobs.append(Blob(item: index, type: name, data: data))
             }
         }
-        return record(blobs: blobs, sourceID: sourceID, sourceName: sourceName)
+        return blobs.isEmpty ? nil : Copy(blobs: blobs, sourceID: sourceID, sourceName: sourceName)
     }
 
     static func shouldCapture(types: Set<String>, sourceID: String?, rules: CaptureRules) -> Bool {

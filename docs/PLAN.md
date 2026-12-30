@@ -22,7 +22,10 @@ name, icon and wording.
 - A clip has at most one board and an `inHistory` flag. Retention clears the flag or deletes the
   row, so board clips are never lost to retention.
 - Search uses a case- and accent-folded column, so "arvizturo" finds "Árvíztűrő".
-- The shelf is a non-activating panel: the target app keeps focus and receives the paste.
+- The shelf is a non-activating panel: the target app keeps focus and receives the paste. The queue never takes the
+  keyboard at all, so ⌘V always reaches the target app.
+- The pasteboard is read on the main thread. Compressing images happens in the background, one copy after another,
+  so clips keep their order.
 
 ## Sync
 

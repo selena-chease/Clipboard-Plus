@@ -6,7 +6,8 @@ import ClipboardCore
 /// Post a distributed notification named `TestDriver.name` whose object is one command per line:
 /// `key <code> <characters> [cmd|shift|opt|ctrl…]`, `type <text>`, `height <points>`, `width <points>` or `width all`, `quiet`,
 /// `hold cmd`, `hold none`, `light`, `dark`, `settings`, `welcome`, `queue`, `paste`, `state`, `sync <path>`, `join <path>`,
-/// `gesture <name>`, `pull <fingers>`, `click <fingers>`, `shortcuts`, `share <path>`, `stop`, `code`, `open`, `pin`, `syncsettings`. The name ends in the test run's data folder name.
+/// `gesture <name>`, `pull <fingers>`, `click <fingers>`, `shortcuts`, `share <path>`, `stop`, `code`, `open`, `pin`, `syncsettings`,
+/// `mouse <x> <y> [queue]`, `rename`, `edit`, `remove` (deletes the selection), `erase`, `record`, `closeall`, `insert <text>` and `save` (in the editor). The name ends in the test run's data folder name.
 @MainActor
 enum TestDriver {
     static let name = Notification.Name("com.macoding.clipboardplus.test-driver." + AppEnvironment.dataDirectory.lastPathComponent)
@@ -79,10 +80,22 @@ enum TestDriver {
             if let board = model.boards.first(where: \.isShared) { Task { try? await model.sync.stopSharing(board, keepsCopy: true) } }
         case "code": model.windows?.openCode(for: model.boards.first(where: \.isShared)?.sharedVault ?? "", title: "Invite people")
         case "paste": model.advanceQueue()
+        case "mouse":
+            let words = rest.split(separator: " ")
+            model.windows?.testClick(x: Double(words[0]) ?? 0, y: Double(words[1]) ?? 0, in: words.count > 2)
+        case "rename": model.renamingClip = model.cursor
+        case "edit": model.windows?.openEditor(for: model.cursorClip)
+        case "remove": model.delete(model.selectedClips)
+        case "erase": model.eraseHistory()
+        case "record": model.preferences.recordingShortcut = "Open Clipboard Plus"
+        case "insert": model.windows?.testInsert(rest)
+        case "save": model.windows?.testSave()
+        case "closeall": model.windows?.testClose()
         case "state":
             let state = "shelf=\(model.windows?.isShelfVisible == true) gesture=\(model.preferences.trackpadGesture) frames=\(Trackpad.frameCount) list=\(model.list) words='\(model.words)' search=\(model.isSearchFocused) clips=\(model.clips.count) "
                 + "selected=\(model.selectedClips.map { $0.text.prefix(18) }) boards=\(model.boards.map(\.name)) "
                 + "queue=\(model.queue.clips.map { $0.text.prefix(12) }) paused=\(model.pausedUntil != nil) "
+                + "renaming=\(model.renamingClip != nil || model.renamingBoard != nil) titles=\(model.clips.compactMap(\.title)) \(model.windows?.testState ?? "") recording=\(model.preferences.recordingShortcut != nil) pasteKey=\(DirectPaste.pasteKey()) "
                 + "pasteboard='\(AppEnvironment.pasteboard.string(forType: .string)?.prefix(40) ?? "-")' notice=\(model.notice ?? "-")\n"
             let url = AppEnvironment.dataDirectory.appendingPathComponent("state.log")
             let old = (try? Data(contentsOf: url)) ?? Data()

@@ -33,8 +33,7 @@ private struct GeneralSettings: View {
                 }
                 Button("Erase History…", role: .destructive) {
                     guard model.ask("Erase all history?", "\(model.sync.isOn ? "This erases it on all your Macs. " : "")Clips on boards stay. This can't be undone.", ["Erase", "Cancel"], destructive: true) == 0 else { return }
-                    try? model.store.eraseHistory()
-                    model.reload()
+                    model.eraseHistory()
                 }
             }
             Section("Pasting") {
@@ -51,6 +50,7 @@ private struct GeneralSettings: View {
                     Text("Open the app again from Finder or press \(preferences.openShelf.label) to get back.").font(.callout).foregroundStyle(.secondary)
                 }
                 Toggle("Show the Suggested list", isOn: $preferences.showsSuggestions)
+                LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
             }
         }
     }
@@ -125,7 +125,9 @@ private struct ShortcutSettings: View {
             Section {
                 ShortcutRow(title: "Open Clipboard Plus", shortcut: $preferences.openShelf)
                 ShortcutRow(title: "Start or close the queue", shortcut: $preferences.openQueue)
-                if let taken = model.windows?.unavailableShortcuts, !taken.isEmpty {
+                if preferences.openShelf == preferences.openQueue {
+                    Text("Both use the same keys. Pick different ones.").foregroundStyle(.orange)
+                } else if let taken = model.windows?.unavailableShortcuts, !taken.isEmpty {
                     Text("Another app already uses \(taken.joined(separator: " and ")).").foregroundStyle(.orange)
                 }
             } header: { Text("In any app") }
@@ -195,27 +197,35 @@ extension TrackpadGesture {
 private struct ShortcutRow: View {
     let title: String
     @Binding var shortcut: Shortcut
+    @Environment(AppModel.self) private var model
     @State private var monitor: Any?
 
     var body: some View {
         LabeledContent(title) {
-            Button(monitor == nil ? shortcut.label : "Press keys…") { monitor == nil ? start() : stop() }.monospacedDigit()
+            Button(isRecording ? "Press keys…" : shortcut.label) { isRecording ? stop() : start() }.monospacedDigit()
         }
         .onDisappear(perform: stop)
+        .onChange(of: isRecording) { _, isRecording in if !isRecording { stop() } }
     }
 
+    private var isRecording: Bool { model.preferences.recordingShortcut == title }
+
     private func start() {
+        model.preferences.recordingShortcut = title
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            MainActor.assumeIsolated {
+            let isOurs = MainActor.assumeIsolated {
+                guard isRecording else { return false }
                 if event.keyCode == 53 { stop() } else if let new = Shortcut(event: event) { shortcut = new; stop() } else { NSSound.beep() }
+                return true
             }
-            return nil
+            return isOurs ? nil : event
         }
     }
 
     private func stop() {
         monitor.map(NSEvent.removeMonitor)
         monitor = nil
+        if isRecording { model.preferences.recordingShortcut = nil }
     }
 }
 

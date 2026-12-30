@@ -44,8 +44,8 @@ struct SaveTextIntent: AppIntent {
             target = model.boards.first { !$0.isLocked && $0.name.localizedCaseInsensitiveCompare(board) == .orderedSame }
             if target == nil { throw IntentFailure(errorDescription: "There is no board named \(board).") }
         }
-        let clip = try model.store.add(record)
-        if let target { try model.store.pin([clip.id], to: target.id) }
+        if let target, !model.sync.canChange(target) { throw IntentFailure(errorDescription: "You can only view the board \(target.name).") }
+        if let target { try model.store.add(record, to: target.id) } else { try model.store.add(record) }
         model.reload()
         return .result()
     }

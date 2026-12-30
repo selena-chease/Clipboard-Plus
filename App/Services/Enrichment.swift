@@ -17,11 +17,21 @@ enum ImageTools {
               let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = info[kCGImagePropertyPixelWidth] as? Int,
               let height = info[kCGImagePropertyPixelHeight] as? Int else { return nil }
-        return CGSize(width: width, height: height)
+        // From 5 on, the orientation turns the picture on its side.
+        let isTurned = info[kCGImagePropertyOrientation] as? Int ?? 1 >= 5
+        return isTurned ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
+    }
+
+    /// The picture in full size, the way up it is shown.
+    private static func upright(_ data: Data) -> CGImage? {
+        guard let size = pixelSize(data), let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(size.width, size.height)] as CFDictionary)
     }
 
     static func rotated(_ data: Data, clockwise: Bool) -> Data? {
-        guard let image = NSBitmapImageRep(data: data)?.cgImage,
+        guard let image = upright(data),
               let context = CGContext(data: nil, width: image.height, height: image.width, bitsPerComponent: 8,
                                       bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }

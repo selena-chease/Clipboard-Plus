@@ -97,11 +97,14 @@ extension ClipStore {
     /// Runs changes that must not count as the user's own. The mark never leaves the transaction,
     /// so other connections keep recording theirs.
     func quietly(_ body: () throws -> Void) throws {
-        try db.transaction {
-            try db.run("INSERT OR REPLACE INTO meta VALUES ('quiet', '1')")
-            try body()
-            try db.run("DELETE FROM meta WHERE key = 'quiet'")
-        }
+        try db.transaction { try unrecorded(body) }
+    }
+
+    /// The same for a part of a transaction. If `body` fails, the caller's rollback removes the mark.
+    func unrecorded(_ body: () throws -> Void) throws {
+        try db.run("INSERT OR REPLACE INTO meta VALUES ('quiet', '1')")
+        try body()
+        try db.run("DELETE FROM meta WHERE key = 'quiet'")
     }
 
     public var deviceID: String {

@@ -104,10 +104,15 @@ public final class MCPServer {
                 throw ToolError(message: "The text is empty.")
             }
             let target = args["board_id"] == nil ? nil : try privateBoard(args["board_id"])
-            record.clip.title = args["title"] as? String
+            let title = (args["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            record.clip.title = title
             record.clip.sourceName = "AI tool"
-            let saved = try store.add(record)
-            if let target { try store.pin([saved.id], to: target.id) }
+            var saved = try target.map { try store.add(record, to: $0.id) } ?? store.add(record)
+            // Text that was already in history keeps its old title until told otherwise.
+            if let title, !title.isEmpty, saved.title != title {
+                saved.title = title
+                try store.update(saved)
+            }
             return describe(saved, full: false)
         default: throw ToolError(message: "Unknown tool \(name).")
         }

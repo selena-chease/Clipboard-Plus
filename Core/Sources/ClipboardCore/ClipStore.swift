@@ -36,6 +36,7 @@ public final class ClipStore {
             CREATE INDEX IF NOT EXISTS clips_created ON clips(in_history, created DESC);
             CREATE INDEX IF NOT EXISTS clips_board ON clips(board, position);
             CREATE INDEX IF NOT EXISTS clips_fingerprint ON clips(fingerprint);
+            CREATE INDEX IF NOT EXISTS clips_source ON clips(source_id, source_name, board);
             CREATE TABLE IF NOT EXISTS blobs (
                 clip TEXT NOT NULL REFERENCES clips(id) ON DELETE CASCADE,
                 item INTEGER NOT NULL, type TEXT NOT NULL, data BLOB NOT NULL,
@@ -45,6 +46,7 @@ public final class ClipStore {
             CREATE TABLE IF NOT EXISTS pastes (target TEXT NOT NULL, clip TEXT NOT NULL, kind TEXT NOT NULL, at REAL NOT NULL);
             """)
         try prepareSync()
+        try db.script("CREATE INDEX IF NOT EXISTS clips_device ON clips(device, board)")
     }
 
     // MARK: Clips
@@ -65,12 +67,23 @@ public final class ClipStore {
                 // A second copy can have the same visible text but different formatting.
                 // Keep the user's title/board and refresh the actual pasteboard payload.
                 if try blobs(existing.id) == record.blobs { try update(existing) }
-                else { try update(existing, blobs: record.blobs) }
+                else { try update(existing, blobs: record.blobs, keepsThumbnail: true) }
                 return existing
             }
         }
         try db.transaction { try insert(record) }
         return record.clip
+    }
+
+    /// Saves a copy and puts it on a board. If the same content is already on another board, it stays there
+    /// and this board gets a clip of its own.
+    @discardableResult
+    public func add(_ record: ClipRecord, to board: UUID) throws -> Clip {
+        let saved = try add(record)
+        if saved.boardID == board { return saved }
+        if saved.boardID != nil, let copy = try duplicate([saved.id], to: board).first { return try clip(copy) ?? saved }
+        try pin([saved.id], to: board)
+        return try clip(saved.id) ?? saved
     }
 
     func insert(_ record: ClipRecord) throws {
@@ -89,8 +102,9 @@ public final class ClipStore {
         }
     }
 
-    /// Updates a clip's fields; pass `blobs` to replace its contents too.
-    public func update(_ c: Clip, blobs: [Blob]? = nil) throws {
+    /// Updates a clip's fields; pass `blobs` to replace its contents too. The picture goes with the old
+    /// contents, unless the new ones look the same.
+    public func update(_ c: Clip, blobs: [Blob]? = nil, keepsThumbnail: Bool = false) throws {
         try db.transaction {
             try db.run("""
                 UPDATE clips SET kind=?, title=?, text=?, recognized=?, link_title=?, source_id=?, source_name=?,
@@ -101,7 +115,7 @@ public final class ClipStore {
                 .real(c.position), .int(c.inHistory ? 1 : 0), .text(c.fingerprint), .text(c.searchText), .init(c.deviceName), .init(c.id)])
             if let blobs {
                 try db.run("DELETE FROM blobs WHERE clip = ?", [.init(c.id)])
-                try db.run("DELETE FROM thumbnails WHERE clip = ?", [.init(c.id)])
+                if !keepsThumbnail { try db.run("DELETE FROM thumbnails WHERE clip = ?", [.init(c.id)]) }
                 try write(blobs, for: c.id)
             }
         }
@@ -210,6 +224,7 @@ public final class ClipStore {
     }
 
     public func applyRetention(_ retention: Retention, now: Date = Date()) throws {
+        try db.run("DELETE FROM pastes WHERE at < ?", [.real(now.addingTimeInterval(-90 * 86_400).timeIntervalSince1970)])
         guard let cutoff = retention.cutoff(now: now) else { return }
         let values = [Database.Value.real(cutoff.timeIntervalSince1970)]
         // Every Mac expires the same clips by itself, so this leaves no deletion record behind.
@@ -222,7 +237,6 @@ public final class ClipStore {
             try db.run("UPDATE clips SET in_history = 0 WHERE in_history = 1 AND created < ?", values)
             try dropOrphans()
         }
-        try db.run("DELETE FROM pastes WHERE at < ?", [.real(now.addingTimeInterval(-90 * 86_400).timeIntervalSince1970)])
     }
 
     public func countExpiring(_ retention: Retention, now: Date = Date()) throws -> Int {
@@ -237,6 +251,10 @@ public final class ClipStore {
             try dropOrphans()
         }
         try db.run("DELETE FROM pastes")
+        // Deleted rows otherwise stay readable in the write-ahead log, and the file keeps its size.
+        // The history is gone either way, so another process using the database is no reason to fail.
+        try? db.script("VACUUM")
+        try? db.script("PRAGMA wal_checkpoint(TRUNCATE)")
     }
 
     // MARK: Boards
@@ -299,8 +317,10 @@ public final class ClipStore {
     }
 
     /// Adds independent copies to a board and leaves the originals where they are.
-    public func duplicate(_ ids: [UUID], to board: UUID) throws {
+    @discardableResult
+    public func duplicate(_ ids: [UUID], to board: UUID) throws -> [UUID] {
         let originals = try records(ids)
+        var copies: [UUID] = []
         let isShared = try sharedVault(ofBoard: board) != nil
         try db.transaction {
             var next = try db.rows("SELECT coalesce(max(position), 0) FROM clips WHERE board = ?", [.init(board)]) { $0.double(0) }.first ?? 0
@@ -314,23 +334,34 @@ public final class ClipStore {
                 record.clip.position = next
                 try insert(record)
                 if let thumbnail { try setThumbnail(thumbnail, for: record.clip.id) }
+                copies.append(record.clip.id)
+            }
+        }
+        return copies
+    }
+
+    // Both leave rows that keep their place alone, because every changed row syncs again.
+
+    public func reorderClips(_ ids: [UUID]) throws {
+        try db.transaction {
+            for (index, id) in ids.enumerated() {
+                let position = Database.Value.real(Double(index + 1))
+                try db.run("UPDATE clips SET position = ? WHERE id = ? AND position <> ?", [position, .init(id), position])
             }
         }
     }
 
-    public func reorderClips(_ ids: [UUID]) throws {
-        try reorder("clips", ids)
-    }
-
     public func reorderBoards(_ ids: [UUID]) throws {
-        try reorder("boards", ids)
-    }
-
-    private func reorder(_ table: String, _ ids: [UUID]) throws {
-        try db.transaction {
+        func move(_ condition: String) throws {
             for (index, id) in ids.enumerated() {
-                try db.run("UPDATE \(table) SET position = ? WHERE id = ?", [.real(Double(index + 1)), .init(id)])
+                let position = Database.Value.real(Double(index + 1))
+                try db.run("UPDATE boards SET position = ? WHERE id = ? AND position <> ? AND \(condition)", [position, .init(id), position])
             }
+        }
+        try db.transaction {
+            try move("vault IS NULL")
+            // Everybody orders their own list, and a shared folder may be view-only here.
+            try unrecorded { try move("vault IS NOT NULL") }
         }
     }
 

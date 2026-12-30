@@ -18,7 +18,10 @@ final class Database {
         let statement: OpaquePointer
 
         func string(_ i: Int32) -> String? {
-            sqlite3_column_text(statement, i).map { String(cString: $0) }
+            // By length: copied text may contain null characters.
+            sqlite3_column_text(statement, i).map {
+                String(decoding: UnsafeBufferPointer(start: $0, count: Int(sqlite3_column_bytes(statement, i))), as: UTF8.self)
+            }
         }
         func int(_ i: Int32) -> Int { Int(sqlite3_column_int64(statement, i)) }
         func double(_ i: Int32) -> Double { sqlite3_column_double(statement, i) }
@@ -63,7 +66,7 @@ final class Database {
             case .null: sqlite3_bind_null(statement, i)
             case .int(let v): sqlite3_bind_int64(statement, i, Int64(v))
             case .real(let v): sqlite3_bind_double(statement, i, v)
-            case .text(let v): sqlite3_bind_text(statement, i, v, -1, Self.transient)
+            case .text(let v): sqlite3_bind_text(statement, i, v, Int32(v.utf8.count), Self.transient)
             case .blob(let v):
                 _ = v.withUnsafeBytes { sqlite3_bind_blob64(statement, i, $0.baseAddress, UInt64(v.count), Self.transient) }
             }

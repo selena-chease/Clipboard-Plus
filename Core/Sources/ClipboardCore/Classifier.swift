@@ -1,14 +1,14 @@
 import Foundation
 
 public enum Classifier {
-    /// Six hex digits count as a color only with a leading # or at least one letter,
-    /// so numeric one-time codes stay text.
+    /// Six hex digits count as a color only with a leading # or if they mix letters and numbers,
+    /// so one-time codes and words such as "decade" stay text.
     public static func hexColor(_ raw: String) -> String? {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasHash = text.hasPrefix("#")
         let digits = hasHash ? String(text.dropFirst()) : text
         guard digits.count == 6, digits.allSatisfy({ $0.isASCII && $0.isHexDigit }) else { return nil }
-        guard hasHash || digits.contains(where: \.isLetter) else { return nil }
+        guard hasHash || (digits.contains(where: \.isLetter) && digits.contains(where: \.isNumber)) else { return nil }
         return "#" + digits.uppercased()
     }
 

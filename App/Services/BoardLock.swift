@@ -6,6 +6,8 @@ import LocalAuthentication
 @MainActor @Observable
 final class BoardLock {
     private(set) var isUnlocked = false
+    /// True while macOS asks for Touch ID or the password.
+    @ObservationIgnored private(set) var isAsking = false
     @ObservationIgnored private var relock: Task<Void, Never>?
     @ObservationIgnored var onLock: () -> Void = {}
 
@@ -21,6 +23,8 @@ final class BoardLock {
         let context = LAContext()
         // An unavailable authentication service must not silently unlock private content.
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else { return false }
+        isAsking = true
+        defer { isAsking = false }
         return (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) ?? false
     }
 

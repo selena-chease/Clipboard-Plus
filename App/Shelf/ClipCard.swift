@@ -126,7 +126,7 @@ struct ClipContent: View {
                 .padding(EdgeInsets(top: isCompact ? 7 : 12, leading: 12, bottom: isCompact ? 0 : 27, trailing: 12))
                 .overlay(alignment: .bottom) {
                     if !isCompact {
-                        Text(clip.text.count == 1 ? "1 character" : "\(clip.text.count.formatted()) characters").font(.system(size: 11.5))
+                        Text(details.characters == 1 ? "1 character" : "\(details.characters.formatted()) characters").font(.system(size: 11.5))
                             .foregroundStyle(details.background.map { $0.isLight ? Color.black.opacity(0.5) : .white.opacity(0.6) } ?? Theme.faded)
                             .padding(.bottom, 9)
                     }
@@ -210,6 +210,8 @@ struct RenameField: View {
             .textFieldStyle(.plain).font(.system(size: 13, weight: .medium))
             .focused($isFocused)
             .onAppear { isFocused = true }
+            // Clicking elsewhere keeps the new name, like in Finder.
+            .onChange(of: isFocused) { old, new in if old, !new { commit(text) } }
             .onSubmit { commit(text) }
     }
 }

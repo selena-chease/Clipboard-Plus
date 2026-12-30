@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.mainMenu = makeMainMenu()
         model.windows = windows
         model.preferences.onChange = { [weak self] in self?.applyPreferences() }
+        model.onPause = { [weak self] in self?.showPause() }
         windows.onQueueVisibility = { [weak self] in self?.applyPreferences() }
         trackpad.onGesture = { AppModel.shared.toggleShelf() }
         applyPreferences()
@@ -38,6 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func applyPreferences() {
         var shortcuts = [model.preferences.openShelf, model.preferences.openQueue]
         if model.isQueueOpen { shortcuts.append(.pasteAll) }
+        if model.preferences.recordingShortcut != nil { shortcuts = [] }
         if shortcuts != registered {
             registered = shortcuts
             let actions: [() -> Void] = [
@@ -55,10 +57,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.button?.action = #selector(statusItemClicked)
             item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
             statusItem = item
+            showPause()
         } else if !model.preferences.showsMenuBarIcon, let item = statusItem {
             NSStatusBar.system.removeStatusItem(item)
             statusItem = nil
         }
+    }
+
+    /// A dimmed icon is the only sign outside the shelf that copies are not saved.
+    private func showPause() {
+        let isPaused = model.pausedUntil != nil
+        statusItem?.button?.appearsDisabled = isPaused
+        statusItem?.button?.toolTip = isPaused ? "Clipboard Plus is paused" : nil
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        windows.mayCloseEditors() ? .terminateNow : .terminateCancel
     }
 
     // MARK: Menus
