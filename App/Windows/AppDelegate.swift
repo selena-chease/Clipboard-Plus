@@ -6,6 +6,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let model = AppModel.shared
     private let windows = WindowController()
     private let hotKeys = HotKeys()
+    let trackpad = Trackpad()
     private var statusItem: NSStatusItem?
     private var retentionTimer: Timer?
     private var registered: [Shortcut] = []
@@ -16,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         model.windows = windows
         model.preferences.onChange = { [weak self] in self?.applyPreferences() }
         windows.onQueueVisibility = { [weak self] in self?.applyPreferences() }
+        trackpad.onGesture = { AppModel.shared.toggleShelf() }
         applyPreferences()
         model.watcher.start()
         model.sync.start()
@@ -43,6 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ]
             windows.unavailableShortcuts = hotKeys.register(Array(zip(shortcuts, actions)))
         }
+        trackpad.use(model.preferences.trackpadGesture)
         windows.applyScreenSharing()
         if model.preferences.showsMenuBarIcon, statusItem == nil {
             let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)

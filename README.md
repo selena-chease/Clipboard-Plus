@@ -76,7 +76,7 @@ cd Clipboard-Plus
 open "Clipboard Plus.app"
 ```
 
-Then move Clipboard Plus to your Applications folder. For direct paste, allow it under **System Settings → Privacy & Security → Accessibility**. Without that permission clips are copied, and you press `⌘V` yourself.
+Then move Clipboard Plus to your Applications folder. For direct paste, allow it under **System Settings → Privacy & Security → Accessibility**. Without that permission clips are copied, and you press `⌘V` yourself. The 3-finger click needs it too.
 
 ## Sync and shared boards
 
@@ -94,6 +94,7 @@ Then move Clipboard Plus to your Applications folder. For direct paste, allow it
 | Keys | Action |
 | --- | --- |
 | ⇧⌘V | Open or close the shelf |
+| 3-finger click, 3-finger or 4-finger pull down | Open or close the shelf; off until you pick one in Settings → Shortcuts |
 | ⇧⌘C | Start or close the queue; with the shelf open, queue the selected clips |
 | ⌃⌥⌘V | Paste the whole queue |
 | ← → (with ⇧ to extend) | Select clips |

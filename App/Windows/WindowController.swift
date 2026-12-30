@@ -202,6 +202,7 @@ final class WindowController: NSObject, NSWindowDelegate {
             titled[key] = window
             applyScreenSharing()
         }
+        if isQuiet { titled[key]?.orderFrontRegardless(); return }
         NSApp.activate()
         titled[key]?.makeKeyAndOrderFront(nil)
     }

@@ -129,6 +129,7 @@ private struct ShortcutSettings: View {
                     Text("Another app already uses \(taken.joined(separator: " and ")).").foregroundStyle(.orange)
                 }
             } header: { Text("In any app") }
+            if Trackpad.isAvailable { TrackpadSettings() }
             Section("In the shelf") {
                 ShortcutRow(title: "Next list", shortcut: $preferences.nextList)
                 ShortcutRow(title: "Previous list", shortcut: $preferences.previousList)
@@ -143,6 +144,50 @@ private struct ShortcutSettings: View {
         let all: [NSEvent.ModifierFlags] = [.command, .shift, .option, .control]
         return Picker(title, selection: value) {
             ForEach(all.map(\.rawValue).filter { $0 != other }, id: \.self) { Text(NSEvent.ModifierFlags(rawValue: $0).symbols) }
+        }
+    }
+}
+
+private struct TrackpadSettings: View {
+    @Environment(AppModel.self) private var model
+    @State private var isAllowed = DirectPaste.isAllowed
+
+    var body: some View {
+        @Bindable var preferences = model.preferences
+        let gesture = preferences.trackpadGesture
+        Section("Trackpad") {
+            Picker("Open or close with a gesture", selection: $preferences.trackpadGesture) {
+                ForEach(TrackpadGesture.allCases, id: \.self) { Text($0.label) }
+            }
+            if gesture == .threeFingerClick, !isAllowed {
+                Text("To use the click, allow Clipboard Plus under Accessibility. This keeps the click from also pressing what is under the pointer.")
+                    .font(.callout).foregroundStyle(.secondary)
+                HStack {
+                    Button("Ask macOS for Permission") { DirectPaste.requestPermission() }
+                    Button("Open System Settings") { DirectPaste.openPermissionSettings() }
+                }
+            }
+            if let conflict = Trackpad.conflict(with: gesture) {
+                Text(conflict).font(.callout).foregroundStyle(.orange)
+                Button("Open Trackpad Settings") { Trackpad.openSystemSettings() }
+            }
+        }
+        .task {
+            while !Task.isCancelled {
+                isAllowed = DirectPaste.isAllowed
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+    }
+}
+
+extension TrackpadGesture {
+    var label: String {
+        switch self {
+        case .off: "Disabled"
+        case .threeFingerClick: "3-finger click"
+        case .threeFingerPullDown: "3-finger pull down"
+        case .fourFingerPullDown: "4-finger pull down"
         }
     }
 }

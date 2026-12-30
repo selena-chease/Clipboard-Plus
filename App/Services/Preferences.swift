@@ -72,6 +72,7 @@ final class Preferences {
     var hasSeenWelcome: Bool { didSet { save(hasSeenWelcome, "hasSeenWelcome") } }
 
     var openShelf: Shortcut { didSet { saveCoded(openShelf, "openShelf") } }
+    var trackpadGesture: TrackpadGesture { didSet { save(trackpadGesture.rawValue, "trackpadGesture") } }
     var openQueue: Shortcut { didSet { saveCoded(openQueue, "openQueue") } }
     var nextList: Shortcut { didSet { saveCoded(nextList, "nextList") } }
     var previousList: Shortcut { didSet { saveCoded(previousList, "previousList") } }
@@ -102,6 +103,7 @@ final class Preferences {
         shelfHeight = d.object(forKey: "shelfHeight") as? Double ?? 332
         hasSeenWelcome = bool("hasSeenWelcome", false)
         openShelf = coded("openShelf", .openShelf)
+        trackpadGesture = d.string(forKey: "trackpadGesture").flatMap(TrackpadGesture.init) ?? .off
         openQueue = coded("openQueue", .openQueue)
         nextList = coded("nextList", .nextList)
         previousList = coded("previousList", .previousList)
@@ -120,6 +122,7 @@ final class Preferences {
 
     func resetShortcuts() {
         openShelf = .openShelf
+        trackpadGesture = .off
         openQueue = .openQueue
         nextList = .nextList
         previousList = .previousList

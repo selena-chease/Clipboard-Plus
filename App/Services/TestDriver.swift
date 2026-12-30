@@ -6,7 +6,7 @@ import ClipboardCore
 /// Post a distributed notification named `TestDriver.name` whose object is one command per line:
 /// `key <code> <characters> [cmd|shift|opt|ctrl…]`, `type <text>`, `height <points>`, `width <points>` or `width all`, `quiet`,
 /// `hold cmd`, `hold none`, `light`, `dark`, `settings`, `welcome`, `queue`, `paste`, `state`, `sync <path>`, `join <path>`,
-/// `share <path>`, `stop`, `code`, `open`, `pin`, `syncsettings`. The name ends in the test run's data folder name.
+/// `gesture <name>`, `pull <fingers>`, `click <fingers>`, `shortcuts`, `share <path>`, `stop`, `code`, `open`, `pin`, `syncsettings`. The name ends in the test run's data folder name.
 @MainActor
 enum TestDriver {
     static let name = Notification.Name("com.macoding.clipboardplus.test-driver." + AppEnvironment.dataDirectory.lastPathComponent)
@@ -54,6 +54,9 @@ enum TestDriver {
         case "welcome": model.windows?.openWelcome()
         case "queue": model.toggleQueue()
         case "open": model.openShelf()
+        case "gesture": model.preferences.trackpadGesture = TrackpadGesture(rawValue: rest) ?? .off
+        case "pull", "click": (NSApp.delegate as? AppDelegate)?.trackpad.simulate(pull: Int(rest) ?? 0, clicks: parts[0] == "click")
+        case "shortcuts": model.windows?.openSettings(.shortcuts)
         case "syncsettings": model.windows?.openSettings(.sync)
         case "pin": model.boards.first(where: \.isShared).map { model.pin(model.selectedClips, to: $0) }
         case "sync", "join":
@@ -77,7 +80,7 @@ enum TestDriver {
         case "code": model.windows?.openCode(for: model.boards.first(where: \.isShared)?.sharedVault ?? "", title: "Invite people")
         case "paste": model.advanceQueue()
         case "state":
-            let state = "list=\(model.list) words='\(model.words)' search=\(model.isSearchFocused) clips=\(model.clips.count) "
+            let state = "shelf=\(model.windows?.isShelfVisible == true) gesture=\(model.preferences.trackpadGesture) frames=\(Trackpad.frameCount) list=\(model.list) words='\(model.words)' search=\(model.isSearchFocused) clips=\(model.clips.count) "
                 + "selected=\(model.selectedClips.map { $0.text.prefix(18) }) boards=\(model.boards.map(\.name)) "
                 + "queue=\(model.queue.clips.map { $0.text.prefix(12) }) paused=\(model.pausedUntil != nil) "
                 + "pasteboard='\(AppEnvironment.pasteboard.string(forType: .string)?.prefix(40) ?? "-")' notice=\(model.notice ?? "-")\n"
