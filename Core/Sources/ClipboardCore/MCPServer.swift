@@ -62,7 +62,8 @@ public final class MCPServer {
     }
 
     private static let string = ["type": "string"]
-    static let tools: [[String: Any]] = [
+    /// Plain JSON values that never change, so any thread may read them.
+    nonisolated(unsafe) static let tools: [[String: Any]] = [
         tool("search_clips", "Search the clipboard history and boards, newest first. Omit query for the latest clips.", [
             "query": string, "kind": ["type": "string", "enum": ClipKind.allCases.map(\.rawValue)],
             "board_id": string, "limit": ["type": "integer", "minimum": 1, "maximum": 100]], readOnly: true),

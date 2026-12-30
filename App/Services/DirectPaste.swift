@@ -10,8 +10,8 @@ enum DirectPaste {
     static var isAllowed: Bool { AXIsProcessTrusted() }
 
     static func requestPermission() {
-        let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-        AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+        // The value of kAXTrustedCheckOptionPrompt, which Swift 6 sees as a shared variable.
+        AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
     }
 
     static func openPermissionSettings() {

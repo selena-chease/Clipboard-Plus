@@ -35,7 +35,7 @@ swiftc \
     -O \
     -whole-module-optimization \
     -parse-as-library \
-    -swift-version 5 \
+    -swift-version 6 \
     -target "${TARGET}" \
     -module-name ClipboardCore \
     -emit-module -emit-module-path "${STAGE_DIR}/ClipboardCore.swiftmodule" \
@@ -51,7 +51,7 @@ while IFS= read -r SOURCE; do SOURCES+=("${SOURCE}"); done < "${STAGE_DIR}/sourc
 swiftc \
     -O \
     -whole-module-optimization \
-    -swift-version 5 \
+    -swift-version 6 \
     -target "${TARGET}" \
     -module-name Clipboard_Plus \
     -I "${STAGE_DIR}" -L "${STAGE_DIR}" -lClipboardCore \

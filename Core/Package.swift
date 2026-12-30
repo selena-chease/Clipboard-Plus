@@ -6,8 +6,7 @@ let package = Package(
     platforms: [.macOS(.v15)],
     products: [.library(name: "ClipboardCore", targets: ["ClipboardCore"])],
     targets: [
-        .target(name: "ClipboardCore", swiftSettings: [.swiftLanguageMode(.v5)]),
-        .testTarget(name: "ClipboardCoreTests", dependencies: ["ClipboardCore"],
-                    swiftSettings: [.swiftLanguageMode(.v5)]),
+        .target(name: "ClipboardCore"),
+        .testTarget(name: "ClipboardCoreTests", dependencies: ["ClipboardCore"]),
     ]
 )

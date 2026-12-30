@@ -8,9 +8,10 @@ enum AppEnvironment {
     static let dataDirectory: URL = variables["CLIPBOARDPLUS_DATA_DIR"].map { URL(fileURLWithPath: $0) }
         ?? URL.applicationSupportDirectory.appendingPathComponent("Clipboard Plus")
 
-    static let defaults: UserDefaults = variables["CLIPBOARDPLUS_DEFAULTS"].flatMap(UserDefaults.init(suiteName:)) ?? .standard
+    /// UserDefaults may be used from any thread.
+    nonisolated(unsafe) static let defaults: UserDefaults = variables["CLIPBOARDPLUS_DEFAULTS"].flatMap(UserDefaults.init(suiteName:)) ?? .standard
 
-    static let pasteboard: NSPasteboard = variables["CLIPBOARDPLUS_PASTEBOARD"].map { NSPasteboard(name: .init($0)) } ?? .general
+    @MainActor static let pasteboard: NSPasteboard = variables["CLIPBOARDPLUS_PASTEBOARD"].map { NSPasteboard(name: .init($0)) } ?? .general
 
     static let isTestRun = variables["CLIPBOARDPLUS_DATA_DIR"] != nil
 }
