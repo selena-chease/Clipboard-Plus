@@ -28,7 +28,7 @@ private struct GeneralSettings: View {
         @Bindable var preferences = model.preferences
         Form {
             Section("History") {
-                Picker("Keep history for", selection: Binding(get: { preferences.retention }, set: setRetention)) {
+                Picker("Keep history for", selection: Binding(get: { preferences.retention }, set: { setRetention($0) })) {
                     ForEach([Retention.day, .week, .month, .year, .forever], id: \.self) { Text($0.label) }
                 }
                 Button("Erase History…", role: .destructive) {
@@ -44,7 +44,7 @@ private struct GeneralSettings: View {
                 Toggle("Always paste as plain text", isOn: $preferences.alwaysPlainText)
             }
             Section("App") {
-                Toggle("Open at login", isOn: Binding(get: { opensAtLogin }, set: setLogin))
+                Toggle("Open at login", isOn: Binding(get: { opensAtLogin }, set: { setLogin($0) }))
                 Toggle("Show in menu bar", isOn: $preferences.showsMenuBarIcon)
                 if !preferences.showsMenuBarIcon {
                     Text("Open the app again from Finder or press \(preferences.openShelf.label) to get back.").font(.callout).foregroundStyle(.secondary)

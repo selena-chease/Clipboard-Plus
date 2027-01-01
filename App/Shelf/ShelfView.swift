@@ -151,11 +151,23 @@ private struct TopBar: View {
     private struct Chip { let label: String; let apply: () -> Void }
 
     private var activeFilters: [Chip] {
-        model.kinds.sorted { $0.rawValue < $1.rawValue }.map { kind in Chip(label: kind.label) { model.kinds.remove(kind) } }
-            + model.allSources.filter { model.sources.contains($0.id) }.map { app in Chip(label: app.name) { model.sources.remove(app.id) } }
-            + model.boards.filter { model.boardFilter.contains($0.id) }.map { board in Chip(label: board.name) { model.boardFilter.remove(board.id) } }
-            + model.devices.sorted().map { device in Chip(label: device) { model.devices.remove(device) } }
-            + (model.date.map { [Chip(label: $0.label) { model.date = nil }] } ?? [])
+        var chips: [Chip] = []
+        chips.append(contentsOf: model.kinds.sorted { $0.rawValue < $1.rawValue }.map { kind in
+            Chip(label: kind.label) { model.kinds.remove(kind) }
+        })
+        chips.append(contentsOf: model.allSources.filter { model.sources.contains($0.id) }.map { app in
+            Chip(label: app.name) { model.sources.remove(app.id) }
+        })
+        chips.append(contentsOf: model.boards.filter { model.boardFilter.contains($0.id) }.map { board in
+            Chip(label: board.name) { model.boardFilter.remove(board.id) }
+        })
+        chips.append(contentsOf: model.devices.sorted().map { device in
+            Chip(label: device) { model.devices.remove(device) }
+        })
+        if let date = model.date {
+            chips.append(Chip(label: date.label) { model.date = nil })
+        }
+        return chips
     }
 
     /// Filters whose name starts with the word being typed.
