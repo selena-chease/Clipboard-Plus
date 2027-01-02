@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Settings
+
+- The Settings window has a sidebar and the same look as the other Plus apps, and a Support page.
+
 ### Pasting and the queue
 
 - Direct paste works on keyboard layouts where V is on another key, such as Dvorak. It used to press the wrong shortcut.

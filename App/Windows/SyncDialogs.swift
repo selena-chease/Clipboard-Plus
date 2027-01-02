@@ -159,39 +159,42 @@ struct SyncSettings: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        Form {
-            if let main = model.sync.main {
-                Section {
-                    LabeledContent("Status") { StatusText(status: model.sync.status[""]) }
-                    LabeledContent("Folder") {
-                        Text((main.path as NSString).abbreviatingWithTildeInPath).lineLimit(1).truncationMode(.middle).help(main.path)
-                    }
-                    HStack {
-                        Button("Sync Now") { model.sync.retry() }.disabled(model.sync.isSyncing)
-                        Button("Show Code…") { model.windows?.openCode(for: "", title: "Your sync code") }
-                        Spacer()
-                        Button("Turn Off…") {
-                            guard model.ask("Turn off sync on this Mac?", "Clips stay on this Mac and in the sync folder. Your other Macs keep syncing.", ["Turn Off", "Cancel"]) == 0 else { return }
-                            try? model.sync.turnOff()
-                        }
-                    }
-                } header: { Text("Your Macs") } footer: {
-                    Text("Your history, boards and how long to keep history are the same on every Mac. Copied files sync only as their location, not their contents.")
+        if let main = model.sync.main {
+            SettingsCard("Your Macs") {
+                SettingsRow("Status") { StatusText(status: model.sync.status[""]) }
+                SettingsRow("Folder") {
+                    Text((main.path as NSString).abbreviatingWithTildeInPath)
+                        .font(.system(size: 12)).foregroundStyle(SettingsStyle.secondary)
+                        .lineLimit(1).truncationMode(.middle).help(main.path)
                 }
-            } else {
-                Section {
-                    Button("Turn On Sync…") { SyncDialogs.turnOnSync() }
-                } header: { Text("Your Macs") } footer: {
-                    Text("Sync keeps your history and boards the same on all your Macs through a folder in iCloud Drive or a similar service. Everything is encrypted before it leaves this Mac.")
+                HStack {
+                    SettingsButton("Sync Now") { model.sync.retry() }.disabled(model.sync.isSyncing)
+                    SettingsButton("Show Code…") { model.windows?.openCode(for: "", title: "Your sync code") }
+                    Spacer()
+                    SettingsButton("Turn Off…") {
+                        guard model.ask("Turn off sync on this Mac?", "Clips stay on this Mac and in the sync folder. Your other Macs keep syncing.", ["Turn Off", "Cancel"]) == 0 else { return }
+                        try? model.sync.turnOff()
+                    }
                 }
             }
-            Section {
-                ForEach(model.boards.filter(\.isShared)) { board in
-                    LabeledContent(board.name) { StatusText(status: model.sync.status[board.sharedVault ?? ""]) }
+            SettingsFootnote("Your history, boards and how long to keep history are the same on every Mac. Copied files sync only as their location, not their contents.")
+        } else {
+            SettingsCard("Your Macs") {
+                SettingsRow("Sync", subtitle: "Keeps your history and boards the same on all your Macs through a folder in iCloud Drive or a similar service") {
+                    SettingsButton("Turn On Sync…") { SyncDialogs.turnOnSync() }
                 }
-                Button("Join Shared Board…") { SyncDialogs.join() }
-            } header: { Text("Shared boards") } footer: { Text("To share a board, right-click its name in the shelf.") }
+            }
+            SettingsFootnote("Everything is encrypted before it leaves this Mac.")
         }
+        SettingsCard("Shared boards") {
+            ForEach(model.boards.filter(\.isShared)) { board in
+                SettingsRow(board.name) { StatusText(status: model.sync.status[board.sharedVault ?? ""]) }
+            }
+            SettingsRow("Join a shared board", subtitle: "You need its folder and its code") {
+                SettingsButton("Join Shared Board…") { SyncDialogs.join() }
+            }
+        }
+        SettingsFootnote("To share a board, right-click its name in the shelf.")
     }
 }
 
@@ -200,13 +203,13 @@ private struct StatusText: View {
 
     var body: some View {
         if let error = status?.error {
-            Text(error).foregroundStyle(.red)
+            Text(error).font(.system(size: 12)).foregroundStyle(SettingsStyle.redText)
         } else if let status, let date = status.lastSync {
             let time = date.formatted(date: .omitted, time: .shortened)
             Text(status.summary.waiting > 0 ? "Waiting for \(status.summary.waiting) to arrive"
-                 : status.summary.tooLarge > 0 ? "\(status.summary.tooLarge) too large to sync" : "Up to date, \(time)").foregroundStyle(.secondary)
+                 : status.summary.tooLarge > 0 ? "\(status.summary.tooLarge) too large to sync" : "Up to date, \(time)").font(.system(size: 12)).foregroundStyle(SettingsStyle.secondary)
         } else {
-            Text("Starting…").foregroundStyle(.secondary)
+            Text("Starting…").font(.system(size: 12)).foregroundStyle(SettingsStyle.secondary)
         }
     }
 }

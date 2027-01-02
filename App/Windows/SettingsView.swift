@@ -5,18 +5,56 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct SettingsView: View {
-    enum Tab { case general, privacy, shortcuts, sync, ai }
+    enum Tab: SettingsPage {
+        case general, privacy, shortcuts, sync, ai, support
+
+        var title: String {
+            switch self {
+            case .general: "General"
+            case .privacy: "Privacy"
+            case .shortcuts: "Shortcuts"
+            case .sync: "Sync"
+            case .ai: "AI Access"
+            case .support: "Support"
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .general: "gearshape.fill"
+            case .privacy: "hand.raised.fill"
+            case .shortcuts: "keyboard.fill"
+            case .sync: "arrow.triangle.2.circlepath"
+            case .ai: "cable.connector"
+            case .support: "heart.fill"
+            }
+        }
+
+        var tint: Color {
+            switch self {
+            case .general: SettingsStyle.accent
+            case .privacy: SettingsStyle.green
+            case .shortcuts: SettingsStyle.orange
+            case .sync: SettingsStyle.blue
+            case .ai: SettingsStyle.teal
+            case .support: SettingsStyle.red
+            }
+        }
+    }
     @State var tab = Tab.general
 
     var body: some View {
-        TabView(selection: $tab) {
-            GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }.tag(Tab.general)
-            PrivacySettings().tabItem { Label("Privacy", systemImage: "hand.raised") }.tag(Tab.privacy)
-            ShortcutSettings().tabItem { Label("Shortcuts", systemImage: "keyboard") }.tag(Tab.shortcuts)
-            SyncSettings().tabItem { Label("Sync", systemImage: "arrow.triangle.2.circlepath") }.tag(Tab.sync)
-            AISettings().tabItem { Label("AI Access", systemImage: "cable.connector") }.tag(Tab.ai)
+        SettingsShell(appName: "Clipboard Plus", subtitle: "Settings", icon: NSApp.applicationIconImage, selection: $tab) { tab in
+            switch tab {
+            case .general: GeneralSettings()
+            case .privacy: PrivacySettings()
+            case .shortcuts: ShortcutSettings()
+            case .sync: SyncSettings()
+            case .ai: AISettings()
+            case .support: SupportSettings()
+            }
         }
-        .formStyle(.grouped).padding(.top, 8)
+        .modifier(SettingsWindowStyle())
     }
 }
 
@@ -26,32 +64,31 @@ private struct GeneralSettings: View {
 
     var body: some View {
         @Bindable var preferences = model.preferences
-        Form {
-            Section("History") {
-                Picker("Keep history for", selection: Binding(get: { preferences.retention }, set: { setRetention($0) })) {
-                    ForEach([Retention.day, .week, .month, .year, .forever], id: \.self) { Text($0.label) }
-                }
-                Button("Erase History…", role: .destructive) {
+        SettingsCard("History") {
+            SettingsPicker("Keep history for", subtitle: "Older clips are deleted. Clips on boards stay.", selection: Binding(get: { preferences.retention }, set: { setRetention($0) })) {
+                ForEach([Retention.day, .week, .month, .year, .forever], id: \.self) { Text($0.label) }
+            }
+            SettingsRow("Erase history", subtitle: "Deletes every clip that isn’t on a board") {
+                SettingsButton("Erase…", role: .destructive) {
                     guard model.ask("Erase all history?", "\(model.sync.isOn ? "This erases it on all your Macs. " : "")Clips on boards stay. This can't be undone.", ["Erase", "Cancel"], destructive: true) == 0 else { return }
                     model.eraseHistory()
                 }
             }
-            Section("Pasting") {
-                Toggle("Paste straight into the active app", isOn: $preferences.pastesToActiveApp)
-                if preferences.pastesToActiveApp, !DirectPaste.isAllowed {
-                    Button("Allow direct paste…") { model.windows?.openWelcome() }
+        }
+        SettingsCard("Pasting") {
+            SettingsToggle("Paste straight into the active app", subtitle: "When off, clips are only copied", isOn: $preferences.pastesToActiveApp)
+            if preferences.pastesToActiveApp, !DirectPaste.isAllowed {
+                SettingsRow("Permission needed", subtitle: "macOS has to allow Clipboard Plus to paste for you", subtitleColor: SettingsStyle.orangeText) {
+                    SettingsButton("Allow Direct Paste…") { model.windows?.openWelcome() }
                 }
-                Toggle("Always paste as plain text", isOn: $preferences.alwaysPlainText)
             }
-            Section("App") {
-                Toggle("Open at login", isOn: Binding(get: { opensAtLogin }, set: { setLogin($0) }))
-                Toggle("Show in menu bar", isOn: $preferences.showsMenuBarIcon)
-                if !preferences.showsMenuBarIcon {
-                    Text("Open the app again from Finder or press \(preferences.openShelf.label) to get back.").font(.callout).foregroundStyle(.secondary)
-                }
-                Toggle("Show the Suggested list", isOn: $preferences.showsSuggestions)
-                LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
-            }
+            SettingsToggle("Always paste as plain text", subtitle: "Leaves out fonts, colors and links", isOn: $preferences.alwaysPlainText)
+        }
+        SettingsCard("App") {
+            SettingsToggle("Open at login", isOn: Binding(get: { opensAtLogin }, set: { setLogin($0) }))
+            SettingsToggle("Show in menu bar", subtitle: preferences.showsMenuBarIcon ? nil : "Open the app again from Finder or press \(preferences.openShelf.label) to get back.",
+                           isOn: $preferences.showsMenuBarIcon)
+            SettingsToggle("Show the Suggested list", isOn: $preferences.showsSuggestions)
         }
     }
 
@@ -74,32 +111,29 @@ private struct GeneralSettings: View {
 
 private struct PrivacySettings: View {
     @Environment(AppModel.self) private var model
-    @State private var selection: String?
 
     var body: some View {
         @Bindable var preferences = model.preferences
-        Form {
-            Section {
-                Toggle("Skip confidential content", isOn: $preferences.ignoresConfidential)
-                Toggle("Skip temporary content", isOn: $preferences.ignoresTransient)
-            } footer: { Text("These rely on the app you copy from marking its content, as most password managers do.") }
-            Section {
-                Toggle("Load previews for copied links", isOn: $preferences.fetchesLinkPreviews)
-            } footer: { Text("Off by default. When enabled, the app contacts copied websites. It attempts to skip sign-in and one-time links, but cannot identify every sensitive URL.") }
-            Section { Toggle("Visible in screen sharing and recordings", isOn: $preferences.showsInScreenSharing) }
-            Section {
-                List(preferences.ignoredApps, selection: $selection) { app in
-                    HStack {
-                        if let icon = AppIcons.icon(for: app.id) { Image(nsImage: icon).resizable().frame(width: 18, height: 18) }
-                        Text(app.name)
-                    }
+        SettingsCard("Sensitive content") {
+            SettingsToggle("Skip confidential content", subtitle: "Such as passwords copied from most password managers", isOn: $preferences.ignoresConfidential)
+            SettingsToggle("Skip temporary content", subtitle: "Content that an app puts on the clipboard only for a moment", isOn: $preferences.ignoresTransient)
+        }
+        SettingsFootnote("These rely on the app you copy from marking its content, as most password managers do.")
+        SettingsCard("Links and screen sharing") {
+            SettingsToggle("Load previews for copied links", subtitle: "Off by default. When enabled, the app contacts copied websites. It attempts to skip sign-in and one-time links, but cannot identify every sensitive URL.",
+                           isOn: $preferences.fetchesLinkPreviews)
+            SettingsToggle("Visible in screen sharing and recordings", isOn: $preferences.showsInScreenSharing)
+        }
+        SettingsCard("Never save copies from") {
+            ForEach(preferences.ignoredApps) { app in
+                HStack(spacing: 9) {
+                    if let icon = AppIcons.icon(for: app.id) { Image(nsImage: icon).resizable().frame(width: 20, height: 20) }
+                    Text(app.name).font(.system(size: 13, weight: .medium)).foregroundStyle(SettingsStyle.text)
+                    Spacer()
+                    SettingsIconButton("Remove \(app.name)", symbol: "minus.circle.fill") { preferences.ignoredApps.removeAll { $0.id == app.id } }
                 }
-                .frame(minHeight: 90)
-                HStack {
-                    Button("Add App…", action: addApp)
-                    Button("Remove") { preferences.ignoredApps.removeAll { $0.id == selection } }.disabled(selection == nil)
-                }
-            } header: { Text("Never save copies from") }
+            }
+            SettingsRow("Add an app", subtitle: "Nothing you copy in it is saved") { SettingsButton("Add App…", action: addApp) }
         }
     }
 
@@ -121,30 +155,34 @@ private struct ShortcutSettings: View {
 
     var body: some View {
         @Bindable var preferences = model.preferences
-        Form {
-            Section {
-                ShortcutRow(title: "Open Clipboard Plus", shortcut: $preferences.openShelf)
-                ShortcutRow(title: "Start or close the queue", shortcut: $preferences.openQueue)
-                if preferences.openShelf == preferences.openQueue {
-                    Text("Both use the same keys. Pick different ones.").foregroundStyle(.orange)
-                } else if let taken = model.windows?.unavailableShortcuts, !taken.isEmpty {
-                    Text("Another app already uses \(taken.joined(separator: " and ")).").foregroundStyle(.orange)
-                }
-            } header: { Text("In any app") }
-            if Trackpad.isAvailable { TrackpadSettings() }
-            Section("In the shelf") {
-                ShortcutRow(title: "Next list", shortcut: $preferences.nextList)
-                ShortcutRow(title: "Previous list", shortcut: $preferences.previousList)
-                modifier("Quick paste: hold with 1 to 9", $preferences.quickPasteModifier, not: preferences.plainTextModifier)
-                modifier("Plain text: hold with Return or a quick paste", $preferences.plainTextModifier, not: preferences.quickPasteModifier)
+        SettingsCard("In any app") {
+            ShortcutRow(title: "Open Clipboard Plus", shortcut: $preferences.openShelf)
+            ShortcutRow(title: "Start or close the queue", shortcut: $preferences.openQueue)
+            if preferences.openShelf == preferences.openQueue {
+                warning("Both use the same keys. Pick different ones.")
+            } else if let taken = model.windows?.unavailableShortcuts, !taken.isEmpty {
+                warning("Another app already uses \(taken.joined(separator: " and ")).")
             }
-            Button("Reset All Shortcuts") { preferences.resetShortcuts() }
+        }
+        if Trackpad.isAvailable { TrackpadSettings() }
+        SettingsCard("In the shelf") {
+            ShortcutRow(title: "Next list", shortcut: $preferences.nextList)
+            ShortcutRow(title: "Previous list", shortcut: $preferences.previousList)
+            modifier("Quick paste", "Hold with 1 to 9", $preferences.quickPasteModifier, not: preferences.plainTextModifier)
+            modifier("Plain text", "Hold with Return or a quick paste", $preferences.plainTextModifier, not: preferences.quickPasteModifier)
+        }
+        SettingsCard("Reset") {
+            SettingsRow("Reset all shortcuts", subtitle: "Restores the original keys") { SettingsButton("Reset") { preferences.resetShortcuts() } }
         }
     }
 
-    private func modifier(_ title: String, _ value: Binding<UInt>, not other: UInt) -> some View {
+    private func warning(_ text: String) -> some View {
+        Text(text).font(.system(size: 11)).foregroundStyle(SettingsStyle.orangeText)
+    }
+
+    private func modifier(_ title: String, _ subtitle: String, _ value: Binding<UInt>, not other: UInt) -> some View {
         let all: [NSEvent.ModifierFlags] = [.command, .shift, .option, .control]
-        return Picker(title, selection: value) {
+        return SettingsPicker(title, subtitle: subtitle, selection: value) {
             ForEach(all.map(\.rawValue).filter { $0 != other }, id: \.self) { Text(NSEvent.ModifierFlags(rawValue: $0).symbols) }
         }
     }
@@ -157,21 +195,22 @@ private struct TrackpadSettings: View {
     var body: some View {
         @Bindable var preferences = model.preferences
         let gesture = preferences.trackpadGesture
-        Section("Trackpad") {
-            Picker("Open or close with a gesture", selection: $preferences.trackpadGesture) {
+        SettingsCard("Trackpad") {
+            SettingsPicker("Open or close with a gesture", selection: $preferences.trackpadGesture) {
                 ForEach(TrackpadGesture.allCases, id: \.self) { Text($0.label) }
             }
             if gesture == .threeFingerClick, !isAllowed {
-                Text("To use the click, allow Clipboard Plus under Accessibility. This keeps the click from also pressing what is under the pointer.")
-                    .font(.callout).foregroundStyle(.secondary)
-                HStack {
-                    Button("Ask macOS for Permission") { DirectPaste.requestPermission() }
-                    Button("Open System Settings") { DirectPaste.openPermissionSettings() }
+                SettingsRow("Permission needed", subtitle: "To use the click, allow Clipboard Plus under Accessibility. This keeps the click from also pressing what is under the pointer.") {
+                    VStack(alignment: .trailing, spacing: 6) {
+                        SettingsButton("Ask macOS for Permission") { DirectPaste.requestPermission() }
+                        SettingsButton("Open System Settings") { DirectPaste.openPermissionSettings() }
+                    }
                 }
             }
             if let conflict = Trackpad.conflict(with: gesture) {
-                Text(conflict).font(.callout).foregroundStyle(.orange)
-                Button("Open Trackpad Settings") { Trackpad.openSystemSettings() }
+                SettingsRow("Also used by macOS", subtitle: conflict, subtitleColor: SettingsStyle.orangeText) {
+                    SettingsButton("Open Trackpad Settings") { Trackpad.openSystemSettings() }
+                }
             }
         }
         .task {
@@ -201,8 +240,10 @@ private struct ShortcutRow: View {
     @State private var monitor: Any?
 
     var body: some View {
-        LabeledContent(title) {
-            Button(isRecording ? "Press keys…" : shortcut.label) { isRecording ? stop() : start() }.monospacedDigit()
+        SettingsRow(title) {
+            SettingsButton(isRecording ? "Press keys…" : shortcut.label) { isRecording ? stop() : start() }
+                .monospacedDigit()
+                .accessibilityLabel("\(title): \(isRecording ? "press keys" : shortcut.label)")
         }
         .onDisappear(perform: stop)
         .onChange(of: isRecording) { _, isRecording in if !isRecording { stop() } }
@@ -249,21 +290,41 @@ private struct AISettings: View {
 
     var body: some View {
         @Bindable var preferences = model.preferences
-        Form {
-            Section {
-                Toggle("Let AI tools on this Mac use your clips", isOn: $preferences.mcpEnabled)
-            } footer: {
-                Text("Any tool you connect can read your whole history and boards, and add clips and boards. Locked boards stay hidden. The tool may send what it reads to its own service.")
-            }
-            if preferences.mcpEnabled {
-                Section("Add this to your tool's MCP configuration") {
-                    Text(configuration).font(.system(size: 11.5).monospaced()).textSelection(.enabled)
-                    Button("Copy Configuration") {
+        SettingsCard("AI tools") {
+            SettingsToggle("Let AI tools on this Mac use your clips", subtitle: "Any tool you connect can read your whole history and boards, and add clips and boards. Locked boards stay hidden.",
+                           isOn: $preferences.mcpEnabled)
+        }
+        SettingsFootnote("The tool may send what it reads to its own service.")
+        if preferences.mcpEnabled {
+            SettingsCard("MCP configuration") {
+                SettingsRow("Configuration", subtitle: "Add this to your tool’s MCP configuration") {
+                    SettingsButton("Copy") {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(configuration, forType: .string)
                     }
                 }
+                Text(configuration)
+                    .font(.system(size: 11.5).monospaced())
+                    .foregroundStyle(SettingsStyle.text)
+                    .textSelection(.enabled)
             }
+        }
+    }
+}
+
+private struct SupportSettings: View {
+    var body: some View {
+        SettingsCard("Clipboard Plus") {
+            link("GitHub", "Source code, new versions and issue reports", "https://github.com/selena-chease/Clipboard-Plus")
+            link("Buy Me a Coffee", "Support the development of Clipboard Plus", "https://buymeacoffee.com/waikiki.com")
+        }
+    }
+
+    private func link(_ title: String, _ subtitle: String, _ url: String) -> some View {
+        SettingsRow(title, subtitle: subtitle) {
+            SettingsButton("Open") { if let url = URL(string: url) { NSWorkspace.shared.open(url) } }
+                .help(url)
+                .accessibilityLabel("Open: \(title)")
         }
     }
 }

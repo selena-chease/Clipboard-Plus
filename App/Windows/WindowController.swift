@@ -265,14 +265,17 @@ final class WindowController: NSObject, NSWindowDelegate {
 
     // MARK: Standard windows
 
-    private func open<V: View>(_ key: String, title: String, size: NSSize, resizable: Bool = false, _ view: V) {
+    private func open<V: View>(_ key: String, title: String, size: NSSize, resizable: Bool = false, underTitleBar: Bool = false, _ view: V) {
         model.closeShelf()
         if titled[key] == nil {
-            let style: NSWindow.StyleMask = resizable ? [.titled, .closable, .resizable] : [.titled, .closable]
+            var style: NSWindow.StyleMask = resizable ? [.titled, .closable, .resizable] : [.titled, .closable]
+            if underTitleBar { style.insert(.fullSizeContentView) }
             let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: style, backing: .buffered, defer: false)
             window.title = title
             window.isReleasedWhenClosed = false
             window.delegate = self
+            // The view keeps clear of the title bar, so the window is taller by its height.
+            if underTitleBar { window.setContentSize(NSSize(width: size.width, height: size.height + window.frame.height - window.contentLayoutRect.height)) }
             host(view, in: window)
             window.center()
             titled[key] = window
@@ -313,7 +316,7 @@ final class WindowController: NSObject, NSWindowDelegate {
     }
 
     func openSettings(_ tab: SettingsView.Tab = .general) {
-        open("settings", title: "Clipboard Plus Settings", size: NSSize(width: 540, height: 520), SettingsView(tab: tab))
+        open("settings", title: "Clipboard Plus Settings", size: NSSize(width: 800, height: 560), underTitleBar: true, SettingsView(tab: tab))
     }
 
     func openCode(for vault: String, title: String) {
