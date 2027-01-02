@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         windows.onQueueVisibility = { [weak self] in self?.applyPreferences() }
         trackpad.onGesture = { AppModel.shared.toggleShelf() }
         applyPreferences()
+        model.preferences.appIcon.apply(AppEnvironment.defaults)
         model.watcher.start()
         model.sync.start()
         #if DEBUG

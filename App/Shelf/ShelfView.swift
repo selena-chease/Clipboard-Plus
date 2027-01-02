@@ -194,7 +194,7 @@ struct ChipStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.font(.system(size: 12)).lineLimit(1).fixedSize()
-            .foregroundStyle(isOn ? .white : Theme.ink)
+            .foregroundStyle(isOn ? SettingsStyle.onAccent : Theme.ink)
             .padding(.horizontal, 8).frame(height: 21)
             .background(isOn ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.pill), in: Capsule())
             .opacity(configuration.isPressed ? 0.7 : 1)

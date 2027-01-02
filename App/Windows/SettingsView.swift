@@ -6,11 +6,12 @@ import UniformTypeIdentifiers
 
 struct SettingsView: View {
     enum Tab: SettingsPage {
-        case general, privacy, shortcuts, sync, ai, support
+        case general, appearance, privacy, shortcuts, sync, ai, support
 
         var title: String {
             switch self {
             case .general: "General"
+            case .appearance: "Appearance"
             case .privacy: "Privacy"
             case .shortcuts: "Shortcuts"
             case .sync: "Sync"
@@ -22,6 +23,7 @@ struct SettingsView: View {
         var symbol: String {
             switch self {
             case .general: "gearshape.fill"
+            case .appearance: "paintbrush.fill"
             case .privacy: "hand.raised.fill"
             case .shortcuts: "keyboard.fill"
             case .sync: "arrow.triangle.2.circlepath"
@@ -33,6 +35,7 @@ struct SettingsView: View {
         var tint: Color {
             switch self {
             case .general: SettingsStyle.accent
+            case .appearance: SettingsStyle.pink
             case .privacy: SettingsStyle.green
             case .shortcuts: SettingsStyle.orange
             case .sync: SettingsStyle.blue
@@ -42,11 +45,13 @@ struct SettingsView: View {
         }
     }
     @State var tab = Tab.general
+    @Environment(AppModel.self) private var model
 
     var body: some View {
-        SettingsShell(appName: "Clipboard Plus", subtitle: "Settings", icon: NSApp.applicationIconImage, selection: $tab) { tab in
+        SettingsShell(appName: "Clipboard Plus", subtitle: "Settings", icon: model.preferences.appIcon.image(px: 128) ?? NSApp.applicationIconImage, selection: $tab) { tab in
             switch tab {
             case .general: GeneralSettings()
+            case .appearance: AppearanceSettings()
             case .privacy: PrivacySettings()
             case .shortcuts: ShortcutSettings()
             case .sync: SyncSettings()
@@ -106,6 +111,19 @@ private struct GeneralSettings: View {
             if isOn { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
         } catch { NSAlert(error: error).runModal() }
         opensAtLogin = SMAppService.mainApp.status == .enabled
+    }
+}
+
+private struct AppearanceSettings: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var preferences = model.preferences
+        SettingsCard("Color") {
+            SettingsAccentPicker(title: "Accent color", subtitle: preferences.accentColor == nil ? "Follows the accent color of macOS" : "Highlights selected clips, filters and buttons",
+                                 systemName: "System color", selection: $preferences.accentColor)
+        }
+        SettingsCard("App icon") { SettingsIconPicker(selection: $preferences.appIcon) }
     }
 }
 

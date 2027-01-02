@@ -73,6 +73,19 @@ final class Preferences {
     var showsSuggestions: Bool { didSet { save(showsSuggestions, "showsSuggestions") } }
     var mcpEnabled: Bool { didSet { save(mcpEnabled, Self.mcpKey) } }
     var shelfHeight: Double { didSet { save(shelfHeight, "shelfHeight") } }
+    /// Nil follows macOS.
+    var accentColor: UInt32? {
+        didSet {
+            AccentColor.shared.custom = accentColor
+            save(AccentColor.text(accentColor), "accentColor")
+        }
+    }
+    var appIcon: AppIcon {
+        didSet {
+            save(appIcon.rawValue, "appIcon")
+            appIcon.apply(defaults)
+        }
+    }
     var hasSeenWelcome: Bool { didSet { save(hasSeenWelcome, "hasSeenWelcome") } }
 
     var openShelf: Shortcut { didSet { saveCoded(openShelf, "openShelf") } }
@@ -106,6 +119,8 @@ final class Preferences {
         mcpEnabled = bool(Self.mcpKey, false)
         shelfHeight = d.object(forKey: "shelfHeight") as? Double ?? 332
         hasSeenWelcome = bool("hasSeenWelcome", false)
+        accentColor = AccentColor.hex(from: d.string(forKey: "accentColor"))
+        appIcon = d.string(forKey: "appIcon").flatMap(AppIcon.init) ?? .classic
         openShelf = coded("openShelf", .openShelf)
         trackpadGesture = d.string(forKey: "trackpadGesture").flatMap(TrackpadGesture.init) ?? .off
         openQueue = coded("openQueue", .openQueue)
@@ -113,6 +128,7 @@ final class Preferences {
         previousList = coded("previousList", .previousList)
         quickPasteModifier = modifier("quickPasteModifier", .command)
         plainTextModifier = modifier("plainTextModifier", .shift)
+        AccentColor.shared.custom = accentColor
     }
 
     private func save(_ value: Any, _ key: String) {

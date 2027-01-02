@@ -5,6 +5,8 @@
 ### Settings
 
 - The Settings window has a sidebar and the same look as the other Plus apps, and a Support page.
+- Choose an accent color under Appearance. It follows the system color unless you pick another.
+- Choose from eight app icons.
 
 ### Pasting and the queue
 

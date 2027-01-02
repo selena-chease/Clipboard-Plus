@@ -42,7 +42,7 @@ final class WindowController: NSObject, NSWindowDelegate {
     var unavailableShortcuts: [String] = []
 
     private func host<V: View>(_ view: V, in window: NSWindow) {
-        let hosting = ClickThroughHostingView(rootView: view.environment(model))
+        let hosting = ClickThroughHostingView(rootView: view.modifier(AccentTint()).environment(model))
         hosting.sizingOptions = []
         window.contentView = hosting
     }

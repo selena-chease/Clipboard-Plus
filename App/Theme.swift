@@ -21,7 +21,7 @@ enum Theme {
     static let line = dynamic(0x000000, 0xFFFFFF, alpha: (0.12, 0.15))
     static let ink = dynamic(0x1D1D1F, 0xF5F5F7)
     static let faded = dynamic(0x77777C, 0xA1A1A6)
-    static let accent = dynamic(0x0088FF, 0x0A91FF)
+    @MainActor static var accent: Color { SettingsStyle.accent }
 
     static let cardRadius: CGFloat = 14
     static let shelfRadius: CGFloat = 25
